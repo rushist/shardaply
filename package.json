@@ -13,7 +13,7 @@
     "auth:account": "tsx scripts/configure-account.ts",
     "deploy:prepare": "node scripts/prepare-netlify.mjs",
     "check:cloud": "tsx scripts/check-cloud-deployment.ts",
-    "test:deployment": "tsx --test scripts/deployment.test.ts",
+    "test:deployment": "tsx --test scripts/deployment.test.ts src/proxy.test.ts",
     "test:units": "tsx --test src/lib/itemUnits.test.ts src/lib/catalogDimensionDefaults.test.ts src/lib/unitConversions.test.ts src/lib/purchaseUnits.test.ts src/lib/salesQuantity.test.ts",
     "test:catalog": "tsx --test src/lib/catalogItem.test.ts",
     "test:billing": "tsx --test src/lib/billingRegression.test.ts src/lib/businessMetrics.test.ts",

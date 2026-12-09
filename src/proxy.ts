@@ -1,6 +1,6 @@
 import { NextResponse } from 'next/server';
 import type { NextRequest } from 'next/server';
-import { verifySession, SESSION_COOKIE_NAME } from '@/lib/auth';
+import { verifySession, SESSION_COOKIE_NAME } from '@/lib/sessionToken';
 import { loginReturnUrl } from '@/lib/loginRedirect';
 import { requestUrl } from '@/lib/requestUrl';
 
