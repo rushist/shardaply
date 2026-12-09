@@ -114,8 +114,8 @@ worker.addEventListener('fetch', event => {
   if (request.mode === 'navigate' || request.headers.has('RSC')) {
     event.respondWith((async () => {
       const state = await getOfflineStatus().catch(() => null);
-      const phone = state?.role === 'phone' && state.ready;
-      if (phone && (url.pathname.startsWith('/company') || url.pathname === '/')) {
+      const prepared = Boolean(state?.role && state.ready);
+      if (prepared && state && (url.pathname.startsWith('/company') || url.pathname === '/')) {
         if (state.locked) {
           try { return await fetch(request); } catch { return offlinePage('This device is signed out. Connect to the internet to sign in again.'); }
         }

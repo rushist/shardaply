@@ -35,6 +35,8 @@ export interface SyncRequest {
   role: DeviceRole;
   cursor: number;
   operations: SyncOperation[];
+  /** Browser clients keep their durable data in IndexedDB on either device. */
+  storage?: 'browser' | 'sqlite';
   /** The laptop may seed the shared database once with its existing records. */
   bootstrap?: boolean;
   /** Laptop's legacy allocation floor, including numbers whose documents were deleted. Bootstrap only. */

@@ -11,7 +11,8 @@ export function parseSyncRequest(value: unknown): SyncRequest {
       !Number.isSafeInteger(request.cursor) || request.cursor! < 0 ||
       !Array.isArray(request.operations) ||
       request.operations.length > (request.bootstrap ? 5000 : 500) ||
-      (request.bootstrap !== undefined && typeof request.bootstrap !== 'boolean')) {
+      (request.bootstrap !== undefined && typeof request.bootstrap !== 'boolean') ||
+      (request.storage !== undefined && !['browser', 'sqlite'].includes(request.storage))) {
     throw new SyncValidationError('Invalid device, cursor, or synchronization batch.');
   }
   if (JSON.stringify(request).length > MAX_SYNC_BYTES) throw new SyncValidationError('The synchronization batch is too large.');

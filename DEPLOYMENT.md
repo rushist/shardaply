@@ -1,6 +1,6 @@
 # Manual deployment: Netlify Free and Neon Free
 
-The laptop keeps SQLite and runs locally. The phone opens the HTTPS Netlify app, saves into IndexedDB and syncs through the cloud app into Neon PostgreSQL. Sales and challans retain the existing odd/even numbering and conversion rules.
+The laptop and phone open the same HTTPS Netlify app. Each browser saves into IndexedDB and syncs through the cloud app into Neon PostgreSQL. The laptop uses odd sales/challan numbers and the phone uses even numbers. Existing records are imported once from the old SQLite database; daily use does not require localhost.
 
 Netlify's Free plan allows commercial use within its monthly credit limit, with no automatic charges. Neon has a separate Free plan and its own compute/storage limits. These are usage-limited plans; do not select a paid upgrade or enable automatic spending during setup.
 
@@ -101,7 +101,7 @@ npx.cmd --yes netlify-cli@latest deploy --remote
 
 Remote deploys cannot be combined with `--context`. The **All deploy contexts** setting from step 4 makes the cloud variables available to both draft and production deploys.
 
-Open the draft URL printed by the command. Check `/health` returns `{"status":"ok"}`, then open `/login` and sign in with the new cloud username and password. Do not press **Prepare this phone** on the laptop browser: pairing is for the physical phone after the laptop upload.
+Open the draft URL printed by the command. Check `/health` returns `{"status":"ok"}`, then open `/login` and sign in with the cloud username and password. Pair devices on the final production domain so the offline workspace stays on one stable origin.
 
 When the draft works, publish:
 
@@ -109,32 +109,24 @@ When the draft works, publish:
 npx.cmd --yes netlify-cli@latest deploy --remote --prod
 ```
 
-Save the final production address, for example `https://YOUR-SITE.netlify.app`. Use that address for both the laptop sync endpoint and the phone, rather than the draft URL. Production publishes use Netlify credits; no always-on ping service is needed for this serverless deployment.
+Save the final production address, for example `https://YOUR-SITE.netlify.app`. Open that same address on both devices rather than using a draft URL or localhost. Production publishes use Netlify credits; no always-on ping service is needed for this serverless deployment.
 
-## 6. Connect and upload the laptop first
+## 6. Import the existing records once
 
-Keep `dev.db`, the signing key and backups in the original project. Edit or create `.env.local` there, preserving any other existing settings:
-
-```dotenv
-ERP_SERVER_MODE=laptop
-ERP_SYNC_URL=https://YOUR-SITE.netlify.app/api/sync
-ERP_SYNC_TOKEN=THE_EXACT_SAME_TOKEN_SAVED_IN_NETLIFY
-```
-
-Replace the URL and token with your actual values. The laptop does not need the Neon database password or the cloud signing key. Stop the current development server with Ctrl+C before starting the production server on the same port.
+Keep `dev.db`, the signing key and backups in the original project. Finish saving local forms and stop the old localhost app before creating the final consistent SQLite snapshot. The one-time import uses this checkout's private PostgreSQL connection and leaves both browser device slots available. See [OFFLINE-SYNC.md](OFFLINE-SYNC.md) for the migration checks and backup requirements.
 
 ```powershell
 Set-Location -LiteralPath $erpProject
-npm.cmd run build
-npm.cmd run start:laptop
+npm.cmd run migrate:browser -- --snapshot backups/YOUR-SNAPSHOT.db
+npm.cmd run migrate:browser -- --snapshot backups/YOUR-SNAPSHOT.db --apply
 ```
 
-Keep the laptop runner open. Visit `http://localhost:3000`, sign in with the existing laptop account, open **Offline & automatic sync**, and press **Sync now**. Wait for the first upload to finish successfully before preparing the phone.
+The cloud must be empty for this import. It commits all business records together, keeps the original numbers and excludes local login credentials. Stop using the old local app after the import. Both devices will use the cloud account and the same production website.
 
-## 7. Prepare the phone
+## 7. Prepare the laptop and phone
 
-Open the production HTTPS address on the single phone and sign in with the cloud username and password from steps 2 and 4. Open **Offline & automatic sync** and press **Prepare this phone**. Keep it open until both workspace pages and records finish downloading. Then use the browser's **Install app** or **Add to Home Screen** option.
+Open the production HTTPS address on the office laptop and sign in with the cloud account. Choose **Set up this laptop** and wait for its pages and records to download. Open the same address on the phone, sign in and choose **Set up this phone**. Each device keeps its own offline copy and automatically syncs when the app is open and online.
 
-Do not prepare the laptop browser as a phone. Keep its local URL for daily work. See [OFFLINE-SYNC.md](OFFLINE-SYNC.md) for automatic sync, conflicts and recovery.
+Use the browser's **Install app** or **Add to Home Screen** option on each device if desired. Keep using the same browser/profile and preserve its storage. See [OFFLINE-SYNC.md](OFFLINE-SYNC.md) for automatic sync, conflicts and recovery.
 
 Official references: [Neon connection pooling](https://neon.com/docs/connect/connection-pooling), [Netlify project creation](https://cli.netlify.com/commands/sites/), [Netlify remote deployment](https://cli.netlify.com/commands/deploy/), [Netlify environment variables](https://docs.netlify.com/build/environment-variables/get-started/).

@@ -6,6 +6,7 @@ export const syncSchemaStatements = [
     number_floor BIGINT NOT NULL DEFAULT 0
   )`,
   `ALTER TABLE erp_sync_state ADD COLUMN IF NOT EXISTS number_floor BIGINT NOT NULL DEFAULT 0`,
+  `ALTER TABLE erp_sync_state ADD COLUMN IF NOT EXISTS browser_only BOOLEAN NOT NULL DEFAULT FALSE`,
   `INSERT INTO erp_sync_state (id) VALUES (1) ON CONFLICT (id) DO NOTHING`,
   `CREATE TABLE IF NOT EXISTS erp_sync_devices (
     role TEXT PRIMARY KEY CHECK (role IN ('laptop', 'phone')),

@@ -240,13 +240,15 @@ test('logout locks offline data without dropping unsynced work, unsupported acti
   await assert.rejects(configureOfflineDevice({ deviceId: 'device-test-123', role: 'laptop' }), /already paired/);
 });
 
-test('laptop uses normal server APIs and its allocator keeps odd numbers', async () => {
+test('laptop browser saves sales and challans offline with a shared odd number stream', async () => {
   await setup('laptop');
-  let called = false;
-  const result = await offlineFetch('http://localhost/api/sales', {}, async () => { called = true; return Response.json([]); });
-  assert.equal(result.status, 200); assert.equal(called, true);
-  const numbers = await offlineTransaction(true, state => [state.nextNumber(true), state.nextNumber(true)]);
-  assert.deepEqual(numbers, ['1', '3']);
+  const challan = await post('delivery-challans', draft('challan-laptop-test-12345'));
+  assert.equal(challan.challanNumber, '1');
+  const converted = await post('sales', invoice({ fromChallanNumber: '1' }));
+  assert.equal(converted.invoiceNumber, '1');
+  assert.equal((await post('sales', invoice())).invoiceNumber, '3');
+  assert.equal((await post('delivery-challans', draft('challan-laptop-next-12345'))).challanNumber, '5');
+  assert.equal((await api('sales')).headers.get('X-ERP-Storage'), 'device');
 });
 
 test('the first phone seed reserves deleted legacy numbers while later laptop numbers do not consume its even stream', async () => {
@@ -346,15 +348,17 @@ test('legacy signed-out phone metadata does not unlock from an old server cookie
   assert.equal((await getOfflineStatus()).locked, true);
 });
 
-test('a laptop still reaches its SQLite APIs when browser storage is disabled', async () => {
+test('a prepared laptop fails closed when browser storage is disabled', async () => {
   await setup('laptop');
-  const network: typeof fetch = async () => Response.json({ laptop: true });
+  let calls = 0;
+  const network: typeof fetch = async () => { calls++; return Response.json({ fromNetwork: true }); };
   await offlineFetch('http://localhost/api/sales', {}, network);
   const indexedDB = globalThis.indexedDB;
   try {
     Object.defineProperty(globalThis, 'indexedDB', { value: undefined, writable: true, configurable: true });
     const response = await offlineFetch('http://localhost/api/sales', {}, network);
-    assert.equal((await response.json()).laptop, true);
+    assert.equal(response.status, 503);
+    assert.equal(calls, 0);
   } finally { Object.defineProperty(globalThis, 'indexedDB', { value: indexedDB, writable: true, configurable: true }); }
 });
 

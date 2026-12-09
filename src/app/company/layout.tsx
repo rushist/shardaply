@@ -12,7 +12,7 @@ export default function CompanyLayout({
 }) {
   return (
     <OfflineWorkspace cloudMode={process.env.ERP_SERVER_MODE === 'cloud'}>
-    <div className="flex h-screen h-[100dvh] w-screen overflow-hidden bg-zinc-100 font-sans print:h-auto print:w-auto print:overflow-visible print:block print:bg-white">
+    <div className="workspace-shell flex h-screen h-[100dvh] w-screen overflow-hidden bg-zinc-100 font-sans print:h-auto print:w-auto print:overflow-visible print:block print:bg-white">
       {/* Sidebar with Suspense boundary for usePathname - Hidden when printing */}
       <div className="hidden xl:block print:hidden h-full">
         <Suspense fallback={<div className="w-56 h-full bg-[#420f48] shrink-0" />}>

@@ -6,9 +6,9 @@ import { requestUrl } from '@/lib/requestUrl';
 
 export function proxy(request: NextRequest) {
   const { pathname } = request.nextUrl;
-  // Cloud business data is accessed through authenticated sync and the paired phone's local store.
+  // Cloud business data is accessed through authenticated sync and each paired browser's local store.
   if (process.env.ERP_SERVER_MODE === 'cloud' && pathname.startsWith('/api/') && !/^\/api\/(auth|sync)(\/|$)/.test(pathname)) {
-    return NextResponse.json({ error: 'Prepare this phone in Offline & automatic sync before using the cloud workspace.' }, { status: 409 });
+    return NextResponse.json({ error: 'Set up this device in Offline & automatic sync before using the cloud workspace.' }, { status: 409 });
   }
   const token = request.cookies.get(SESSION_COOKIE_NAME)?.value;
   const session = verifySession(token);

@@ -1,8 +1,14 @@
 import { loadEnvConfig } from '@next/env';
 import { spawn } from 'node:child_process';
 import path from 'node:path';
+import { existsSync, readFileSync } from 'node:fs';
 
 loadEnvConfig(process.cwd());
+const migrated = path.resolve('.deployment/browser-workspace.json');
+if (existsSync(migrated)) {
+  const { url } = JSON.parse(readFileSync(migrated, 'utf8')) as { url: string };
+  throw new Error(`This workspace now uses the shared website. Open ${url} on the laptop and choose Laptop. The old SQLite database is retained as a backup.`);
+}
 if (process.env.ERP_SERVER_MODE === 'cloud') throw new Error('Use npm start for the cloud server. This launcher is for the office laptop.');
 const child = spawn(process.execPath, [path.resolve('node_modules/next/dist/bin/next'), 'start', ...process.argv.slice(2)], {
   stdio: 'inherit', windowsHide: true, env: process.env,

@@ -305,7 +305,7 @@ function businessApi(state: OfflineTransaction, request: Request, body: JsonObje
     }
   }
   if (resource === 'backup' && method === 'GET') return json({ version: 1, exportedAt: new Date().toISOString(), records: [...state.records.values()], pendingOperations: state.pending, conflicts: [...state.conflicts.values()] });
-  throw new OfflineApiError('This action requires a connected server and is not supported on the offline phone yet.', 501);
+  throw new OfflineApiError('This action requires a connected server and is not supported on the offline device yet.', 501);
 }
 
 function pdfResponse(bytes: Uint8Array, filename: string) {
@@ -343,11 +343,11 @@ export async function offlineFetch(input: RequestInfo | URL, init?: RequestInit,
   let status: Awaited<ReturnType<typeof getOfflineStatus>>;
   try { status = await getOfflineStatus(); lastKnownRole = status.role; }
   catch {
-    if (lastKnownRole === 'phone') return json({ error: 'This phone’s saved data is unavailable. Restore browser storage access before continuing.' }, 503);
-    // Laptop APIs use their SQLite server. Cloud business routes independently require phone setup.
+    if (lastKnownRole) return json({ error: 'This device’s saved data is unavailable. Restore browser storage access before continuing.' }, 503);
+    // Unprepared browsers use the server only for sign-in and device setup.
     return networkFetch(request);
   }
-  if (status.role !== 'phone') return networkFetch(request);
+  if (!status.role) return networkFetch(request);
   if (url.pathname === '/api/auth/me' && (!status.ready || status.locked || status.requiresLogin || status.loginPendingAt)) {
     if (status.logoutPending) { await flushPendingLogout(origin, networkFetch); return signedOut(); }
     const explicitLogin = !!status.loginPendingAt && Date.now() - status.loginPendingAt < 5 * 60_000;
@@ -395,7 +395,7 @@ export async function offlineFetch(input: RequestInfo | URL, init?: RequestInit,
     }
     return response;
   }
-  if (!status.ready) return json({ error: 'Connect once and finish setting up this phone before using its offline data.' }, 503);
+  if (!status.ready) return json({ error: 'Connect once and finish setting up this device before using its offline data.' }, 503);
   if (status.locked) return json({ error: 'Sign in to unlock this device.', authenticated: false, user: null }, 401);
   try {
     let body: JsonObject = {};

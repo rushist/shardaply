@@ -25,9 +25,9 @@ async function seed(factory: IDBFactory, role: 'phone' | 'laptop', locked: boole
   database.close();
 }
 
-async function harness({ role = 'phone', locked = false }: { role?: 'phone' | 'laptop'; locked?: boolean } = {}) {
+async function harness({ role = 'phone', locked = false }: { role?: 'phone' | 'laptop' | null; locked?: boolean } = {}) {
   const indexedDB = new IDBFactory();
-  await seed(indexedDB, role, locked);
+  if (role) await seed(indexedDB, role, locked);
   let online = true;
   const requests: string[] = [];
   const messages: unknown[] = [];
@@ -134,9 +134,25 @@ test('a signed-out phone never returns a cached workspace or cached business dat
   assert.equal(records.response.status, 401);
 });
 
-test('a laptop uses its local server APIs while phone documents can use cached pages', async () => {
+test('a prepared laptop uses cached pages and its own business data without a localhost server', async () => {
   const worker = await harness({ role: 'laptop' });
+  await worker.message('ERP_PREPARE');
+  worker.offline();
+  const before = worker.requests.length;
+  const page = await worker.dispatch('/company/sales', { navigate: true });
+  assert.equal(page.response.status, 200);
+  const saved = await worker.dispatch('/api/delivery-challans', { method: 'POST', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ createOnly: true, requestId: 'challan-worker-laptop-123', challanDate: '02-12-2026', partyName: 'Customer', itemsJson: '{"items":[]}' }) });
+  assert.equal(saved.response.status, 201);
+  assert.equal((await saved.response.json()).challanNumber, '1');
   const response = await worker.dispatch('/api/sales');
+  assert.deepEqual(await response.response.json(), []);
+  assert.equal(worker.requests.length, before);
+});
+
+test('an unprepared browser uses the server for sign-in and setup', async () => {
+  const worker = await harness({ role: null });
+  const response = await worker.dispatch('/api/auth/me');
   assert.equal((await response.response.json()).fromNetwork, true);
   assert.equal(worker.requests.length, 1);
 });

@@ -1,49 +1,63 @@
-# One laptop and one phone
+# One website, one laptop and one phone
 
-The office laptop keeps the existing SQLite database (`dev.db`). The phone keeps its own copy in IndexedDB. PostgreSQL stores the shared records, changes, deletion markers, and retry receipts on the cloud server. Both devices save locally first. The laptop issues odd sales/challan numbers; the phone issues even numbers. Existing numbers stay unchanged. Converting a challan preserves its number, including when the other device performs the conversion.
+Open https://shardaply.netlify.app on both devices. Each browser keeps its own records and pending changes in IndexedDB, and downloads the pages and assets needed to work offline. Neon PostgreSQL retains the shared records, change history and retry receipts.
 
-See [Security setup and recovery](SECURITY-SETUP.md) after upgrading: sessions must be renewed, and the default administrator password is disabled. Cloud sessions now use the configured PostgreSQL database too.
+Choose **Laptop** on the office laptop and **Phone** on the phone during first setup. The laptop issues odd sales/challan numbers; the phone issues even numbers. Both document types share that device's sequence. Existing numbers stay unchanged, and converting a challan preserves its number on either device.
 
-## Connect the cloud
+The normal workflow does not need localhost, a local Node.js server or the old SQLite sync helper.
 
-Deploy this same Next.js app to a Node.js host with HTTPS. Set the cloud variables from `.env.sync.example` **before building**:
+## Cloud configuration
 
-- `ERP_SERVER_MODE=cloud`
-- `ERP_SYNC_DATABASE_URL`: the permanent PostgreSQL connection string, with TLS as required by its provider.
-- `ERP_SYNC_TOKEN`: a long random secret, shared only with the laptop server.
-- `AUTH_SECRET`: a different random secret of at least 32 characters.
-- `ERP_CLOUD_USERNAME`, `ERP_CLOUD_PASSWORD_HASH`, and optionally `ERP_CLOUD_NAME`.
+The Netlify server stays in `ERP_SERVER_MODE=cloud`. Set these privately before building:
 
-Generate the password hash with `npx tsx scripts/hash-password.ts`. It reads the password from standard input (or `ERP_PASSWORD_TO_HASH`) and prints its scrypt hash. Keep the entire hash quoted when placing it in an environment file, since it contains dollar signs. Cloud sign-in uses this explicitly configured account. Local laptop users and their passwords are not uploaded.
+- `ERP_SYNC_DATABASE_URL`: the pooled PostgreSQL URL with TLS.
+- `AUTH_SECRET`: a random signing secret of at least 32 characters.
+- `ERP_CLOUD_USERNAME`, `ERP_CLOUD_PASSWORD_HASH` and optionally `ERP_CLOUD_NAME`.
+- `ERP_SYNC_TOKEN`: the private operator/legacy sync credential. This is never sent to either browser.
 
-Run `npm ci`, `npm run build`, and `npm start` on the host. The build generates the Prisma client and the service worker with the production assets. Cloud sync initializes its own PostgreSQL tables on first authenticated use; the database account needs permission to create them. Keep the laptop's Prisma datasource as SQLite. The cloud app accesses business records through the paired phone's local store and authenticated sync rather than a temporary cloud SQLite file.
+The cloud account is used on both devices. Laptop-only SQLite accounts and password hashes are not uploaded. Device sync uses the signed HttpOnly session cookie, including expiry and revocation checks.
 
-## Connect the laptop first
+## Move existing SQLite records once
 
-1. Keep `dev.db` in the project directory and retain the existing local database settings. Download a complete backup before the first deployment.
-2. Add `ERP_SERVER_MODE=laptop`, `ERP_SYNC_URL=https://YOUR-ERP-HOST/api/sync`, and the matching `ERP_SYNC_TOKEN` to the laptop's `.env.local`.
-3. Run `npm run build`, then `npm run start:laptop`. Open the local ERP, sign in, and visit **Offline & automatic sync** using the cloud icon in the top bar. Press **Sync now** for the initial upload.
+Before cutover, finish saving any open local forms and stop the old localhost app. Keep `dev.db`, `.erp-auth-secret` and the backups directory. Create a consistent SQLite snapshot using `createDatabaseFileSnapshot`; ordinary file copying can omit committed WAL pages.
 
-`start:laptop` runs the local app and retries sync every five minutes even without an open browser tab. Keep this process running while working. Saves also trigger a sync after a short delay when the app is open. The laptop continues to work when the internet is unavailable.
+From the source checkout, validate the snapshot without writing cloud data:
 
-The first upload is an atomic snapshot of up to 5,000 business records and 8 MiB. Larger first imports show a recoverable error and require a larger import workflow before pairing the phone. Existing records stay on the laptop if cloud setup fails.
+```powershell
+npm.cmd run migrate:browser -- --snapshot backups/YOUR-SNAPSHOT.db
+```
 
-## Prepare the phone
+Then import it:
 
-1. Open the HTTPS cloud app on the single phone and sign in using the configured cloud account.
-2. Choose **Prepare this phone**. Keep the page open until the workspace download and record download finish.
-3. Add the app to the home screen. The same prepared browser can now open, edit, print/download, and save the core business records offline.
+```powershell
+npm.cmd run migrate:browser -- --snapshot backups/YOUR-SNAPSHOT.db --apply
+```
 
-The phone downloads accepted cloud revisions after the laptop's first upload. It never treats unsent laptop edits as an accepted cloud baseline. The device identity and number parity are permanent for that browser. Do not prepare a second phone or reuse its local copy on another device. Replacing a device requires a controlled re-pairing and number recovery.
+The import uses the private PostgreSQL connection already configured in this checkout. It imports only the business tables, keeps legacy document numbers and the allocation floor, and excludes local users and authentication sessions. The cloud must contain no records or paired devices. Validation failures roll back the entire import; an existing cloud workspace is never overwritten.
 
-## Everyday sync and recovery
+The import does not claim either device slot. After import, the cloud accepts browser sync only, and `start:laptop` explains that this workspace has moved to the website. The original SQLite file and its snapshot remain local for recovery. The private migration manifest is saved in `.deployment/browser-workspace.json`.
 
-The app syncs at launch, on reconnect, after saves, and every five minutes while visible. The laptop runner also syncs in the background. The phone resumes sync when reopened; browsers do not guarantee background work after an app is closed. No requests are made by the browser's timer while it is hidden or disconnected. PostgreSQL connections close after a short idle period.
+## Set up each device
 
-The top bar shows pending changes and conflicts. Registers refresh after pulled changes without resetting a bill/challan entry form. Offline settings show the last successful sync, a manual retry, conflict comparisons, and a phone backup download. Unsent edits and their retry IDs survive reloads. Signing out locks the local store without deleting pending work; sign in online again to unlock it.
+1. Open the same HTTPS website and sign in with the cloud account.
+2. On the office laptop, choose **Set up this laptop**. On the phone, choose **Set up this phone**.
+3. Keep the page open until the workspace pages and records finish downloading. Setup refuses a role already claimed by a different browser.
+4. Install the PWA or add it to the home screen if desired. Continue using the same browser/profile on each device.
 
-New receipts have permanent IDs and dates. Concurrent additions to the same bill merge when the other invoice fields agree. Changes to existing receipts or competing bill edits require review. If combined receipts exceed a bill total, all receipts remain recorded and the app shows a warning for review. Deletions sync as tombstones so an old device cannot silently recreate a deleted record.
+Do not configure a second browser as the same device. The browser's identity and numbering role stay fixed. After a refresh or app update, the existing identity and unsent work remain in browser storage.
 
-Local JSON backups include all business tables, sequence counters, pairing identity, revisions, pending operations, and conflicts. A paired restore requires cloud reconciliation before issuing new numbers. A full database snapshot includes local users too. Backups and sync are separate: retain periodic backups, and download a phone backup before replacing the phone or clearing browser storage. Browser storage deletion removes unsynced device-only work.
+## Automatic sync
 
-Cloud activation requires a real PostgreSQL URL, matching secrets, and an HTTPS deployment. Automated fixture tests exercise PostgreSQL SQL through PGlite, SQLite through temporary databases, IndexedDB, and service-worker request handling; they do not establish that a hosted database or an actual phone has been connected.
+Changes save locally immediately. Sync runs shortly after saves, on app open, on reconnect and every five minutes while the app is visible. Use **Offline & automatic sync → Sync now** for a manual retry. If the app has been closed, reopen it online to finish syncing; browsers do not guarantee background execution after closing an app.
+
+The status indicator shows offline mode, pending saves, conflicts and record warnings. Registers refresh after pulled changes without resetting an in-progress bill or challan form. Failed uploads retain the same operation IDs so retries cannot duplicate a saved bill or receipt.
+
+New payments retain their IDs, amounts and dates. Concurrent receipt additions to the same unchanged invoice merge. Competing bill edits, changes to the same receipt or deletions require review. Overpayments received during sync remain visible for review instead of dropping receipts. Deletion tombstones stop an older device from recreating deleted records.
+
+## Storage and recovery
+
+Use **Download device backup** on either device before replacing it or clearing browser data. Browser storage contains unsent work; the cloud can only retain changes that have successfully synced. Preserve the old SQLite snapshots separately from the browser backups.
+
+Signing out locks the local workspace without deleting pending saves. Sign in online again to unlock it. After replacing a device or losing its browser storage, recover its saved identity before pairing it again; the cloud permits only one laptop and one phone.
+
+Automated tests exercise both browser roles, cached offline pages, numbering, dated payment merging, PostgreSQL transactions, retries and migration rollback. They use isolated IndexedDB and PostgreSQL fixtures. Physical-device offline behavior still depends on the device completing its initial download and retaining browser storage.

@@ -16,6 +16,27 @@ body {
   -webkit-font-smoothing: antialiased;
 }
 
+/* Leave room for the hosting badge below phone navigation and save actions. */
+@media screen and (max-width: 767px) {
+  .workspace-shell,
+  .workspace-setup {
+    --mobile-bottom-clearance: 100px;
+  }
+
+  .workspace-shell {
+    padding-bottom: var(--mobile-bottom-clearance);
+  }
+
+  .workspace-setup {
+    padding-bottom: calc(2rem + var(--mobile-bottom-clearance) + env(safe-area-inset-bottom));
+  }
+
+  .workspace-shell .sale-editor-actions,
+  .workspace-shell .fixed.inset-0 {
+    bottom: var(--mobile-bottom-clearance);
+  }
+}
+
 @media screen {
   html[data-high-contrast] {
     --background: #fff;

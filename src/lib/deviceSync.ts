@@ -1,5 +1,5 @@
 import { applySyncResponse, configureOfflineDevice, getOfflineStatus, getPendingOperations, releasePendingOperations, seedOfflineDatabase, setOfflineUser } from './offline/database';
-import type { JsonObject, SyncRecord, SyncResponse, SyncTable } from './sync/protocol';
+import type { DeviceRole, JsonObject, SyncRecord, SyncResponse, SyncTable } from './sync/protocol';
 
 export interface LocalConflict { table: SyncTable; id: string; local: JsonObject | null; cloud: SyncRecord; reason: string }
 export interface LaptopStatus {
@@ -24,15 +24,15 @@ function validateResponse(response: SyncResponse, cursor: number, operationIds: 
     if (!expected.delete(result.operationId) || !['applied', 'conflict'].includes(result.status) || !result.record) invalid();
   }
 }
-export async function syncPhone(network: typeof fetch) {
+export async function syncDevice(network: typeof fetch) {
   for (let pages = 0; pages < 30; pages++) {
     const state = await getOfflineStatus();
-    if (!state.ready || state.locked || state.role !== 'phone' || !state.deviceId) return;
+    if (!state.ready || state.locked || !state.role || !state.deviceId) return;
     const operations = await getPendingOperations(100);
     try {
       const response = await syncJson<SyncResponse>(network, '/api/sync', {
         method: 'POST', headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ version: 1, deviceId: state.deviceId, role: 'phone', cursor: state.cursor || 0, operations }),
+        body: JSON.stringify({ version: 1, storage: 'browser', deviceId: state.deviceId, role: state.role, cursor: state.cursor || 0, operations }),
       });
       validateResponse(response, state.cursor || 0, operations.map(operation => operation.operationId));
       await applySyncResponse(response);
@@ -43,17 +43,20 @@ export async function syncPhone(network: typeof fetch) {
   throw new Error('More records are waiting. Sync again to finish the next batch.');
 }
 /** Seed only from accepted cloud revisions, never from another device's unsent edits. */
-export async function preparePhone(network: typeof fetch, progress: (message: string) => void) {
+export async function prepareDevice(network: typeof fetch, role: DeviceRole, progress: (message: string) => void) {
+  if (role !== 'laptop' && role !== 'phone') throw new Error('Choose Laptop or Phone before preparing this device.');
   const state = await getOfflineStatus();
-  if (state.role && state.role !== 'phone') throw new Error('This browser is already paired as a laptop.');
+  if (state.role && state.role !== role) throw new Error(`This browser is already paired as a ${state.role}. Use the same browser on each device.`);
   const auth = await syncJson<{ user: JsonObject | null }>(network, '/api/auth/me');
-  if (!auth.user) throw new Error('Sign in online before preparing this phone.');
-  const cloud = await syncJson<{ configured: boolean; hasRecords: boolean }>(network, '/api/sync');
+  if (!auth.user) throw new Error('Sign in online before preparing this device.');
+  const cloud = await syncJson<{ configured: boolean; hasRecords: boolean; devices?: { role: DeviceRole; deviceId: string }[] }>(network, '/api/sync');
   if (!cloud.configured) throw new Error('The cloud PostgreSQL connection has not been configured.');
-  if (!cloud.hasRecords) throw new Error('Sync the laptop first so this phone can download the existing business records.');
+  if (!cloud.hasRecords) throw new Error('Your existing records are not ready yet. Finish the one-time cloud import before preparing either device.');
+  const paired = cloud.devices?.find(device => device.role === role);
+  if (paired && paired.deviceId !== state.deviceId) throw new Error(`A different ${role} browser is already paired. Use its original browser or restore its device backup.`);
   const deviceId = state.deviceId || crypto.randomUUID();
-  await configureOfflineDevice({ deviceId, role: 'phone' });
-  if (state.ready) { await setOfflineUser(auth.user); await syncPhone(network); return; }
+  await configureOfflineDevice({ deviceId, role });
+  if (state.ready) { await setOfflineUser(auth.user); await syncDevice(network); return; }
   const records = new Map<string, SyncRecord>();
   const history: SyncRecord[] = [];
   let cursor = 0;
@@ -62,7 +65,7 @@ export async function preparePhone(network: typeof fetch, progress: (message: st
     progress(`Downloading records (${records.size})…`);
     const response = await syncJson<SyncResponse>(network, '/api/sync', {
       method: 'POST', headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ version: 1, deviceId, role: 'phone', cursor, operations: [] }),
+      body: JSON.stringify({ version: 1, storage: 'browser', deviceId, role, cursor, operations: [] }),
     });
     validateResponse(response, cursor, []);
     numberFloor = Math.max(numberFloor, response.numberFloor || 0);
@@ -75,6 +78,12 @@ export async function preparePhone(network: typeof fetch, progress: (message: st
     if (!response.hasMore) { await seedOfflineDatabase({ records: history, user: auth.user, cursor, numberFloor }); return; }
   }
   throw new Error('The initial download is too large. Please contact support.');
+}
+
+// Retain the old entry points for existing callers while both devices share the same workflow.
+export const syncPhone = syncDevice;
+export function preparePhone(network: typeof fetch, progress: (message: string) => void) {
+  return prepareDevice(network, 'phone', progress);
 }
 export async function prepareWorkspace(registration: ServiceWorkerRegistration, progress: (message: string) => void) {
   const active = registration.active;

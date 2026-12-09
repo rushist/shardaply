@@ -23,6 +23,12 @@ interface RecordRow {
   warning: string | null;
 }
 
+export interface SnapshotImport {
+  importId: string;
+  numberFloor: number;
+  records: { table: SyncTable; id: string; data: JsonObject }[];
+}
+
 function fromRow(row: RecordRow): SyncRecord {
   return {
     table: row.table_name,
@@ -84,17 +90,49 @@ export class SyncStore {
 
   async exchange(value: unknown): Promise<SyncResponse> {
     const request = parseSyncRequest(value);
+    return this.exchangeRequest(request);
+  }
+
+  /** Operator-only, atomic SQLite migration. This is deliberately not an HTTP sync option. */
+  async importSnapshot(snapshot: SnapshotImport): Promise<SyncResponse> {
+    if (!/^[a-zA-Z0-9._:-]{8,120}$/.test(snapshot.importId) || !snapshot.records.length) {
+      throw new SyncValidationError('Choose a non-empty snapshot with a permanent import ID.');
+    }
+    const request = parseSyncRequest({
+      version: 1, role: 'laptop', deviceId: `snapshot:${snapshot.importId}`, cursor: 0,
+      bootstrap: true, numberFloor: snapshot.numberFloor,
+      operations: snapshot.records.map((record, index) => ({
+        operationId: `import:${snapshot.importId}:${index}`, table: record.table, entityId: record.id,
+        kind: 'put', baseRevision: 0, data: record.data,
+      })),
+    });
+    return this.exchangeRequest(request, true);
+  }
+
+  private async exchangeRequest(request: SyncRequest, snapshotImport = false): Promise<SyncResponse> {
     await this.initialize();
     return this.database.transaction(async (client) => {
       // The shared state row serializes uploads from both devices and commits the cursor with the records.
-      const state = await client.query<{ initialized: boolean; cursor: string | number; number_floor: string | number }>(
-        'SELECT initialized, cursor, number_floor FROM erp_sync_state WHERE id = 1 FOR UPDATE'
+      const state = await client.query<{ initialized: boolean; cursor: string | number; number_floor: string | number; browser_only: boolean }>(
+        'SELECT initialized, cursor, number_floor, browser_only FROM erp_sync_state WHERE id = 1 FOR UPDATE'
       );
       let cursor = Number(state.rows[0].cursor);
       let numberFloor = Number(state.rows[0].number_floor);
       const initialized = state.rows[0].initialized;
+      if (!snapshotImport && state.rows[0].browser_only && request.storage !== 'browser') {
+        throw new SyncConflictError('This workspace now uses the shared website. Refresh the website on your device before syncing.');
+      }
       if (request.cursor > cursor) throw new SyncConflictError('The cloud history changed. Reconnect using a fresh sync snapshot.');
-      await this.pairDevice(client, request);
+      if (snapshotImport) {
+        const occupied = await client.query<{ occupied: boolean }>(`SELECT
+          EXISTS (SELECT 1 FROM erp_sync_records) OR EXISTS (SELECT 1 FROM erp_sync_devices)
+          OR EXISTS (SELECT 1 FROM erp_sync_changes) OR EXISTS (SELECT 1 FROM erp_sync_operations) AS occupied`);
+        if (initialized || cursor !== 0 || occupied.rows[0].occupied) {
+          throw new SyncConflictError('The cloud workspace already contains data or paired devices. The snapshot was not imported.');
+        }
+      } else {
+        await this.pairDevice(client, request);
+      }
       const bootstrap = request.bootstrap === true && !initialized && request.role === 'laptop';
       if (bootstrap) numberFloor = Math.max(numberFloor, request.numberFloor || 0);
       if (!initialized && request.operations.length && !bootstrap) {
@@ -111,8 +149,11 @@ export class SyncStore {
           numberFloor = Math.max(numberFloor, Number(number));
         }
       }
+      if (snapshotImport && results.some(result => result.status !== 'applied')) {
+        throw new SyncValidationError('The snapshot has conflicting records. No records were imported.');
+      }
       if (request.operations.length) await this.checkRelationships(client);
-      await client.query('UPDATE erp_sync_state SET cursor = $1, initialized = $2, number_floor = $3 WHERE id = 1', [cursor, initialized || bootstrap, numberFloor]);
+      await client.query('UPDATE erp_sync_state SET cursor = $1, initialized = $2, number_floor = $3, browser_only = browser_only OR $4 WHERE id = 1', [cursor, initialized || bootstrap, numberFloor, snapshotImport]);
 
       const page = await client.query<{ cursor: string | number; record: SyncRecord }>(
         'SELECT cursor, record FROM erp_sync_changes WHERE cursor > $1 ORDER BY cursor LIMIT $2',

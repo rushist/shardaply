@@ -31,6 +31,44 @@ function request(role: DeviceRole, operations: SyncOperation[] = [], cursor = 0,
   return { version: 1, deviceId: `fixture-${role}`, role, cursor, operations, ...(bootstrap ? { bootstrap: true } : {}) };
 }
 
+test('one-time snapshot import preserves legacy records and numbering without claiming either browser slot', async () => {
+  const pg = new PGlite();
+  const store = new SyncStore({ transaction: work => pg.transaction(client => work({ query: (sql, parameters) => client.query(sql, parameters) })) });
+  try {
+    const response = await store.importSnapshot({ importId: 'snapshot-fixture-12345', numberFloor: 200, records: [
+      { table: 'Company', id: 'company', data: data('Company', 'company', { name: 'Existing company' }) },
+      { table: 'SaleInvoice', id: 'legacy-even', data: data('SaleInvoice', 'legacy-even', saleFields('2')) },
+    ] });
+    assert.equal(response.results.every(row => row.status === 'applied'), true);
+    assert.equal(response.numberFloor, 200);
+    assert.deepEqual(await store.status(), { hasRecords: true, devices: [] });
+    await assert.rejects(store.exchange(request('laptop')), /shared website/);
+    assert.deepEqual((await store.status()).devices, []);
+    const laptop = await store.exchange({ ...request('laptop'), storage: 'browser' });
+    const phone = await store.exchange({ ...request('phone'), storage: 'browser' });
+    assert.equal(laptop.numberFloor, 200);
+    assert.equal(phone.changes.find(change => change.record.id === 'legacy-even')?.record.data?.invoiceNumber, '2');
+    await assert.rejects(store.importSnapshot({ importId: 'another-import-12345', numberFloor: 0, records: [
+      { table: 'Company', id: 'other', data: data('Company', 'other') },
+    ] }), /already contains/);
+    await assert.rejects(store.exchange({ ...request('laptop'), storage: 'browser', deviceId: 'another-laptop', snapshotImport: true }), /already paired/);
+  } finally { await pg.close(); }
+});
+
+test('a conflicting snapshot rolls back every imported record, operation and initialization flag', async () => {
+  const pg = new PGlite();
+  const store = new SyncStore({ transaction: work => pg.transaction(client => work({ query: (sql, parameters) => client.query(sql, parameters) })) });
+  try {
+    await assert.rejects(store.importSnapshot({ importId: 'conflicting-import-12345', numberFloor: 200, records: [
+      { table: 'UnitOfMeasurement', id: 'first', data: data('UnitOfMeasurement', 'first', { name: 'Pieces', uqc: 'PCS' }) },
+      { table: 'UnitOfMeasurement', id: 'duplicate', data: data('UnitOfMeasurement', 'duplicate', { name: 'Pieces', uqc: 'PCS' }) },
+    ] }), /No records were imported/);
+    assert.deepEqual(await store.status(), { hasRecords: false, devices: [] });
+    assert.equal((await pg.query<{ count: number }>('SELECT COUNT(*)::int AS count FROM erp_sync_records')).rows[0].count, 0);
+    assert.equal((await pg.query<{ count: number }>('SELECT COUNT(*)::int AS count FROM erp_sync_operations')).rows[0].count, 0);
+  } finally { await pg.close(); }
+});
+
 const saleFields = (invoiceNumber: string, payments: unknown[] = [], extras: JsonObject = {}): JsonObject => ({
   invoiceNumber, invoiceDate: '01-12-2026', invoiceAmount: 1000,
   partyName: 'Fixture customer', paymentsJson: JSON.stringify(payments), ...extras,

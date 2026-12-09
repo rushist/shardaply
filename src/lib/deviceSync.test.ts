@@ -2,7 +2,7 @@ import 'fake-indexeddb/auto';
 import assert from 'node:assert/strict';
 import { beforeEach, test } from 'node:test';
 import { configureOfflineDevice, getOfflineStatus, getPendingOperations, offlineTransaction, resetOfflineDatabase, seedOfflineDatabase } from './offline/database';
-import { preparePhone, syncPhone } from './deviceSync';
+import { prepareDevice, preparePhone, syncDevice, syncPhone } from './deviceSync';
 import type { SyncRecord, SyncRequest, SyncResponse } from './sync/protocol';
 
 beforeEach(async () => resetOfflineDatabase());
@@ -10,8 +10,42 @@ const user = { userId: 'operator', name: 'Fixture operator', username: 'fixture'
 const record: SyncRecord = { table: 'Company', id: 'company', deleted: false, revision: 1, data: { id: 'company', name: 'Fixture company' } };
 test('phone cannot initialize from an empty cloud database or become ready after a failed baseline', async () => {
   const empty: typeof fetch = async input => Response.json(String(input).endsWith('/me') ? { user } : { configured: true, hasRecords: false });
-  await assert.rejects(preparePhone(empty, () => {}), /Sync the laptop first/);
+  await assert.rejects(preparePhone(empty, () => {}), /one-time cloud import/);
   assert.equal((await getOfflineStatus()).ready, false);
+});
+
+for (const role of ['laptop', 'phone'] as const) {
+  test(`${role} browser prepares and retries local saves with its own permanent role and number parity`, async () => {
+    let preparing = true;
+    let identity: string | undefined;
+    const network: typeof fetch = async (input, init) => {
+      if (String(input).endsWith('/me')) return Response.json({ user });
+      if (!init?.body) return Response.json({ configured: true, hasRecords: true, devices: [] });
+      const request = JSON.parse(String(init.body)) as SyncRequest;
+      assert.equal(request.role, role);
+      identity ??= request.deviceId;
+      assert.equal(request.deviceId, identity);
+      return Response.json({ version: 1, numberFloor: 200, cursor: preparing ? 1 : 2, hasMore: false,
+        results: request.operations.map(operation => ({ operationId: operation.operationId, status: 'applied', record: { ...record, revision: 2, data: operation.data } })),
+        changes: preparing ? [{ cursor: 1, record }] : [] });
+    };
+    await prepareDevice(network, role, () => {});
+    assert.equal((await getOfflineStatus()).role, role);
+    assert.equal(await offlineTransaction(false, state => state.nextNumber()), role === 'laptop' ? '201' : '202');
+    preparing = false;
+    await offlineTransaction(true, state => state.put('Company', { id: 'company', name: 'Saved on this device' }));
+    await syncDevice(network);
+    assert.equal((await getOfflineStatus()).pendingCount, 0);
+    assert.equal((await getOfflineStatus()).deviceId, identity);
+  });
+}
+
+test('setup refuses a role claimed by another browser before locking the local device identity', async () => {
+  const network: typeof fetch = async input => Response.json(String(input).endsWith('/me') ? { user } : {
+    configured: true, hasRecords: true, devices: [{ role: 'laptop', deviceId: 'existing-laptop-browser' }],
+  });
+  await assert.rejects(prepareDevice(network, 'laptop', () => {}), /already paired/);
+  assert.equal((await getOfflineStatus()).role, undefined);
 });
 test('phone downloads all cloud pages before storing an accepted baseline and stable device identity', async () => {
   let requests = 0;
