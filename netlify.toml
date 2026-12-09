@@ -1,0 +1,12 @@
+[build]
+  command = "npm run check:cloud && npm run build"
+  publish = ".next"
+
+[build.environment]
+  NODE_VERSION = "22"
+  # Prisma generates the laptop client at build time; cloud requests use PostgreSQL sync.
+  DATABASE_URL = "file:./dev.db"
+
+# Configure ERP_SERVER_MODE=cloud and the private cloud variables in Netlify's
+# environment settings, with BOTH Builds and Functions scopes. Never add them here.
+# Netlify detects Next.js and installs its framework adapter automatically.

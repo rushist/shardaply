@@ -1,0 +1,27 @@
+services:
+  - type: web
+    name: shri-sharda-erp
+    runtime: node
+    plan: free
+    buildCommand: npm ci && npm run check:cloud && npm run build
+    startCommand: npm start -- --hostname 0.0.0.0
+    healthCheckPath: /health
+    envVars:
+      - key: NODE_VERSION
+        value: "22"
+      - key: ERP_SERVER_MODE
+        value: cloud
+      - key: DATABASE_URL
+        value: file:./dev.db
+      - key: AUTH_SECRET
+        generateValue: true
+      - key: ERP_SYNC_TOKEN
+        generateValue: true
+      - key: ERP_SYNC_DATABASE_URL
+        sync: false
+      - key: ERP_CLOUD_USERNAME
+        sync: false
+      - key: ERP_CLOUD_PASSWORD_HASH
+        sync: false
+      - key: ERP_CLOUD_NAME
+        value: Owner

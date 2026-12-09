@@ -1,26 +1,297 @@
 @import "tailwindcss";
 
 :root {
-  --background: #ffffff;
-  --foreground: #171717;
-}
-
-@theme inline {
-  --color-background: var(--background);
-  --color-foreground: var(--foreground);
-  --font-sans: var(--font-geist-sans);
-  --font-mono: var(--font-geist-mono);
-}
-
-@media (prefers-color-scheme: dark) {
-  :root {
-    --background: #0a0a0a;
-    --foreground: #ededed;
-  }
+  --background: #f8fafc;
+  --foreground: #1e293b;
+  --primary-purple: #420f48;
+  --primary-purple-dark: #320737;
+  --primary-purple-hover: #55165c;
+  --erp-header-bg: #4c1352;
 }
 
 body {
   background: var(--background);
   color: var(--foreground);
-  font-family: Arial, Helvetica, sans-serif;
+  font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+  -webkit-font-smoothing: antialiased;
+}
+
+@media screen {
+  html[data-high-contrast] {
+    --background: #fff;
+    --foreground: #000;
+    --primary-purple: #000;
+    --primary-purple-dark: #000;
+    --primary-purple-hover: #27272a;
+    --erp-header-bg: #000;
+    --contrast-text: #000;
+    --contrast-surface: #fff;
+    --contrast-border: #000;
+    color-scheme: light;
+    accent-color: #000;
+  }
+
+  [data-high-contrast] :where(
+    :is([class^="bg-"], [class*=" bg-"]):is([class~="text-white"], [class~="bg-zinc-800"], [class~="bg-zinc-900"])
+  ) {
+    --contrast-text: #fff;
+    --contrast-surface: #000;
+    --contrast-border: #fff;
+  }
+
+  [data-high-contrast] :where(
+    [class~="bg-white"], [class~="bg-white/95"], [class~="bg-white/90"],
+    input:not([type="checkbox"], [type="radio"]), select, textarea
+  ) {
+    --contrast-text: #000;
+    --contrast-surface: #fff;
+    --contrast-border: #000;
+  }
+
+  [data-high-contrast] :where(
+    [class^="text-"], [class*=" text-"], a, button, input, select, textarea, th, td
+  ) {
+    color: var(--contrast-text) !important;
+  }
+
+  [data-high-contrast] :where(
+    [class^="bg-"], [class*=" bg-"], input:not([type="checkbox"], [type="radio"]), select, textarea
+  ):not(:where([class~="bg-transparent"], [class^="bg-black/"], [class*=" bg-black/"])) {
+    color: var(--contrast-text) !important;
+    background-color: var(--contrast-surface) !important;
+    background-image: none !important;
+  }
+
+  [data-high-contrast] :where([class^="border"], [class*=" border"], [class^="divide-"], [class*=" divide-"], [class^="divide-"] > *, [class*=" divide-"] > *) {
+    border-color: var(--contrast-border) !important;
+  }
+
+  [data-high-contrast] :where(a, button, [role="option"]):hover {
+    text-decoration: underline;
+    text-underline-offset: 0.2em;
+  }
+
+  [data-high-contrast] :where(input:not([type="checkbox"], [type="radio"], [readonly]), select, textarea, button[aria-pressed]) {
+    border: 1px solid var(--contrast-border) !important;
+  }
+
+  [data-high-contrast] :where(input, textarea)::placeholder {
+    color: #454545 !important;
+    opacity: 1;
+  }
+
+  [data-high-contrast] :where(
+    [aria-current="page"], [aria-selected="true"], [aria-pressed="true"], [data-contrast-selected]
+  ) {
+    --contrast-text: #000;
+    --contrast-surface: #ffeb3b;
+    --contrast-border: #000;
+    color: #000 !important;
+    background-color: #ffeb3b !important;
+  }
+
+  [data-high-contrast] :where(.sales-register [data-payment-status]) {
+    background-color: #ffd5d5 !important;
+  }
+
+  [data-high-contrast] :where(.sales-register [data-payment-status="paid"]) {
+    background-color: #d1f5dc !important;
+  }
+
+  [data-high-contrast] :where(.sales-register [data-payment-status="partial"]) {
+    background-color: #fff0aa !important;
+  }
+
+  [data-high-contrast] :focus-visible {
+    outline: 2px solid #0047bb !important;
+    outline-offset: 2px;
+    box-shadow: 0 0 0 2px #fff !important;
+  }
+
+  [data-high-contrast] ::-webkit-scrollbar-thumb {
+    background: #555;
+  }
+}
+
+.mobile-item-summary,
+.mobile-item-actions {
+  display: none;
+}
+
+@media screen and (width < 768px) {
+  .sale-line-footer[data-mobile-item-hidden],
+  [data-mobile-item-state="unused"] {
+    display: none !important;
+  }
+
+  [data-mobile-item-state="closed"] > :not(.mobile-item-summary),
+  [data-mobile-item-state="open"] [data-mobile-item-hidden],
+  [data-mobile-item-state="open"]:not([data-mobile-item-more]) [data-mobile-item-option] {
+    display: none;
+  }
+
+  .sale-lines [data-mobile-item-state="closed"] {
+    margin-bottom: 0.375rem;
+    padding: 0 0.25rem;
+  }
+
+  [data-mobile-item-state="closed"]:not(.sale-lines tr) {
+    padding-block: 0.125rem;
+  }
+
+  [data-mobile-item-state] > :is(.mobile-item-summary, .mobile-item-actions) {
+    display: block;
+    grid-column: 1 / -1;
+  }
+
+  [data-mobile-item-state] > .mobile-item-actions {
+    order: 3;
+  }
+
+  .sale-lines [data-mobile-item-state="open"] [data-sale-field="item"] > .flex {
+    gap: 0.375rem;
+  }
+
+  .sale-lines [data-mobile-item-state="open"] [data-sale-field="total"] {
+    display: flex;
+    grid-column: 1 / -1;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.5rem;
+    padding-block: 0;
+  }
+
+  .sale-lines [data-mobile-item-state="open"] [data-sale-field="total"]::before {
+    margin: 0;
+  }
+
+  .sale-lines [data-mobile-item-state="open"] [data-sale-field="total"] input {
+    width: 8rem;
+    min-height: 2rem;
+  }
+
+  [data-mobile-item-state="open"] :is(input:not([type="checkbox"]), select) {
+    min-height: 2.75rem;
+    font-size: 1rem;
+  }
+}
+
+/* Custom scrollbars for data tables */
+::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+
+::-webkit-scrollbar-track {
+  background: #f1f1f1;
+}
+
+::-webkit-scrollbar-thumb {
+  background: #cbd5e1;
+  border-radius: 3px;
+}
+
+::-webkit-scrollbar-thumb:hover {
+  background: #94a3b8;
+}
+
+@media screen and (max-width: 1023px) {
+  .sale-lines-scroll {
+    overflow: visible;
+    padding: 0.5rem;
+  }
+
+  .sale-lines, .sale-lines thead, .sale-lines tbody {
+    display: block;
+    min-width: 0;
+  }
+
+  .sale-lines tr {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    align-items: start;
+    gap: 0.5rem;
+    margin-bottom: 0.75rem;
+    padding: 0.625rem;
+    border: 1px solid #e4e4e7;
+    border-radius: 0.5rem;
+  }
+
+  .sale-lines :is(td, th) {
+    display: block;
+    width: auto;
+    min-width: 0;
+    max-width: none;
+    padding: 0.25rem;
+    border: 0;
+    text-align: left;
+  }
+
+  .sale-lines thead th:not([data-sale-field]),
+  .sale-lines .sale-line-footer td:not([data-sale-field="add-item"]) {
+    display: none;
+  }
+
+  .sale-lines :is([data-sale-field="item"], [data-sale-field="item-heading"], [data-sale-field="dimensions"], [data-sale-field="select"], [data-sale-field="add-item"]) {
+    grid-column: 1 / -1;
+  }
+
+  .sale-lines [data-sale-field="select"] > div {
+    justify-content: flex-start;
+  }
+
+  .sale-lines [data-sale-label]::before {
+    content: attr(data-sale-label);
+    display: block;
+    margin-bottom: 0.25rem;
+    font-size: 0.75rem;
+    font-weight: 600;
+  }
+
+  .sale-lines :is(input:not([type="checkbox"]), select, button) {
+    min-height: 2.75rem;
+  }
+
+  .sale-editor :is(input:not([type="checkbox"], [type="radio"]), select, textarea) {
+    font-size: 1rem;
+  }
+
+  .sale-editor-actions :is(a, button) {
+    min-height: 2.75rem;
+  }
+
+  .sale-editor-actions a {
+    display: grid;
+    place-items: center;
+  }
+
+  :is(.sale-editor, .sales-register, .ledgers-register) .fixed.inset-0.items-center > div {
+    max-height: min(92dvh, calc(100% - 1rem));
+    overflow-y: auto;
+    overscroll-behavior: contain;
+  }
+}
+
+/* Global Print Styles: Ensures clean printable invoice output and suppresses browser UI artifacts */
+@media print {
+  @page {
+    size: auto;
+    margin: 4mm;
+  }
+
+  html, body {
+    background: #ffffff !important;
+    color: #000000 !important;
+    margin: 0 !important;
+    padding: 0 !important;
+    height: auto !important;
+    overflow: visible !important;
+    -webkit-print-color-adjust: exact !important;
+    print-color-adjust: exact !important;
+  }
+
+  .print-no-display,
+  .no-print {
+    display: none !important;
+  }
 }

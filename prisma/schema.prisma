@@ -1,0 +1,359 @@
+generator client {
+  provider = "prisma-client"
+  output   = "../src/generated/prisma"
+}
+
+datasource db {
+  provider = "sqlite"
+}
+
+model DocumentSequence {
+  id         String @id @default("sales-challan")
+  lastNumber Int    @default(0)
+}
+
+model Company {
+  id            String   @id @default(cuid())
+  name          String   @default("Shri Sharda Traders")
+  phone         String   @default("9372722722 / 9270702121")
+  financialYear String   @default("2026 - 27")
+  address       String?  @default("Near Sharda Vijay Saw Mill, Opposite Agrawal Bhavan, Nandurbar 425412")
+  gstin         String?
+  createdAt     DateTime @default(now())
+  updatedAt     DateTime @updatedAt
+}
+
+model UnitOfMeasurement {
+  id        String   @id @default(cuid())
+  name      String   @unique
+  uqc       String
+  forGst    String?  @default("")
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+  items     Item[]   @relation("PrimaryUom")
+}
+
+model AccountGroup {
+  id            String         @id @default(cuid())
+  name          String         @unique
+  parentGroupId String?
+  parentGroup   AccountGroup?  @relation("SubGroups", fields: [parentGroupId], references: [id])
+  subGroups     AccountGroup[] @relation("SubGroups")
+  isSystem      Boolean        @default(false)
+  createdAt     DateTime       @default(now())
+  updatedAt     DateTime       @updatedAt
+  ledgers       Ledger[]
+}
+
+model Ledger {
+  id                  String       @id @default(cuid())
+  name                String       @unique
+  groupId             String
+  group               AccountGroup @relation(fields: [groupId], references: [id])
+  phone               String?
+  address             String?
+  gstin               String?
+  pan                 String?
+  openingBalance      Float        @default(0.0)
+  openingBalanceType  String       @default("Dr") // Dr or Cr
+  closingBalance      Float        @default(0.0)
+  closingBalanceType  String       @default("Dr") // Dr or Cr
+  status              Boolean      @default(true)
+  useInOtherCompanies Boolean      @default(false)
+  createdAt           DateTime     @default(now())
+  updatedAt           DateTime     @updatedAt
+}
+
+model ItemGroup {
+  id            String      @id @default(cuid())
+  name          String      @unique
+  parentGroupId String?
+  parentGroup   ItemGroup?  @relation("SubItemGroups", fields: [parentGroupId], references: [id])
+  subGroups     ItemGroup[] @relation("SubItemGroups")
+  createdAt     DateTime    @default(now())
+  updatedAt     DateTime    @updatedAt
+  items         Item[]
+}
+
+model Item {
+  id                     String             @id @default(cuid())
+  name                   String
+  groupId                String
+  group                  ItemGroup          @relation(fields: [groupId], references: [id])
+  itemType               String             @default("Goods") // Goods or Service
+  useInOtherCompanies    Boolean            @default(false)
+  primaryUomId           String
+  primaryUom             UnitOfMeasurement  @relation("PrimaryUom", fields: [primaryUomId], references: [id])
+  secondaryUom           String?
+  conversionRate         Float?             @default(1.0)
+  conversionSecondaryQty Float?             @default(1.0)
+  decimalPlaces          Int                @default(2)
+  barcode                String?
+  description            String?
+  isDescriptionSame      Boolean            @default(false)
+  mainImage              String?
+  hasReorderLevel        Boolean            @default(false)
+  reorderLevel           Float?
+
+  // Plywood / Hardware Custom Dimensions
+  customLengthEnabled    Boolean            @default(false)
+  customLengthType       String?
+  customLengthDefault    String?
+  customWidthEnabled     Boolean            @default(false)
+  customWidthType        String?
+  customWidthDefault     String?
+  customPcsEnabled       Boolean            @default(false)
+  customPcsType          String?
+  customPcsDefault       String?
+  customDozenEnabled     Boolean            @default(false)
+  customDozenType        String?
+  customDozenDefault     String?
+
+  // GST Information
+  isGstApplicable        Boolean            @default(false)
+  isRcmApplicable        Boolean            @default(false)
+  gstRate                Float              @default(0.0)
+  gstCessRate            Float              @default(0.0)
+  hsnCode                String?
+
+  // Pricing
+  mrp                    Float              @default(0.0)
+  discountOnMrp          Float              @default(0.0)
+  primaryUomPrice        Float              @default(0.0)
+  primaryUomPriceWithGst Boolean            @default(false)
+  discount               Float              @default(0.0)
+  incomeLedger           String?            @default("Sale")
+  incomeUom              String?
+  secondaryUomPrice      Float              @default(0.0)
+  purchasePrice          Float              @default(0.0)
+  purchasePriceWithGst   Boolean            @default(false)
+  purchaseSecondaryPrice Float?             @default(0.0)
+  expenseLedger          String?            @default("Purchase")
+  purchaseDiscount       Float              @default(0.0)
+  expenseUom             String?
+  rateDecimalPlaces      Int                @default(2)
+
+  // Opening Stock
+  openingStockQty        Float              @default(0.0)
+  openingStockUnit       String?
+  openingStockRate       Float              @default(0.0)
+  openingStockRateWithGst Boolean           @default(false)
+
+  status                 Boolean            @default(true)
+  createdAt              DateTime           @default(now())
+  updatedAt              DateTime           @updatedAt
+}
+
+model ItemConfiguration {
+  id                    String   @id @default("default-config")
+  aliasNameEnabled      Boolean  @default(false)
+  autoBarcodeEnabled    Boolean  @default(false)
+  brandEnabled          Boolean  @default(false)
+  printAltNameEnabled   Boolean  @default(false)
+  slabwisePriceEnabled  Boolean  @default(false)
+  schemeEnabled         Boolean  @default(false)
+  thirdUnitEnabled      Boolean  @default(false)
+  defaultPrimaryUom     String   @default("SQF-SQUARE FEET")
+  defaultSecondaryUom   String?
+  defaultGstApplicable  Boolean  @default(false)
+  customLengthActive    Boolean  @default(true)
+  customWidthActive     Boolean  @default(true)
+  customPcsActive       Boolean  @default(true)
+  customSqftKgActive    Boolean  @default(false)
+  customDozenActive     Boolean  @default(true)
+  decimalPlaces         Int      @default(2)
+  rateDecimalPlaces     Int      @default(2)
+  updatedAt             DateTime @updatedAt
+}
+
+model SaleInvoice {
+  id            String   @id @default(cuid())
+  invoiceNumber String   @unique
+  invoiceDate   String   // DD-MM-YYYY format
+  partyName     String   @default("Counter Sales")
+  taxableValue  Float    @default(0.0)
+  cgst          Float    @default(0.0)
+  sgst          Float    @default(0.0)
+  igst          Float    @default(0.0)
+  roundOff      Float    @default(0.0)
+  invoiceAmount Float    @default(0.0)
+  paidAmount    Float    @default(0.0)
+  dueAmount     Float    @default(0.0)
+  paymentStatus String   @default("Unpaid") // Unpaid, Paid, Partially Paid
+  paymentMode   String?  // Cash, UPI, Bank Transfer, Cheque, Card
+  upiId         String?  // UPI ID / VPA
+  transactionId String?  // UTR / Txn Reference
+  paymentsJson  String?  // Dated receipts recorded against this invoice
+  invoiceTime   String?  // IST Timestamp e.g. 19:56:06 IST
+  itemsJson     String?  // JSON string containing lines
+  createdAt     DateTime @default(now())
+  updatedAt     DateTime @updatedAt
+}
+
+model EstimateQuote {
+  id              String   @id @default(cuid())
+  title           String?
+  partyName       String
+  gstin           String?
+  documentNumber  String   @unique
+  documentDate    String
+  validFor        String?
+  billingAddress  String?
+  shippingAddress String?
+  creditPeriod    String?
+  taxableValue    Float    @default(0.0)
+  cgst            Float    @default(0.0)
+  sgst            Float    @default(0.0)
+  igst            Float    @default(0.0)
+  cess            Float    @default(0.0)
+  roundOff        Float    @default(0.0)
+  totalAmount     Float    @default(0.0)
+  status          String   @default("Pending")
+  user            String?
+  invoiceTime     String?
+  itemsJson       String?
+  termsConditions String?
+  createdAt       DateTime @default(now())
+  updatedAt       DateTime @updatedAt
+}
+
+model SaleReturn {
+  id            String   @id @default(cuid())
+  invoiceNumber String   @unique
+  invoiceDate   String
+  partyName     String
+  taxableValue  Float    @default(0.0)
+  cgst          Float    @default(0.0)
+  sgst          Float    @default(0.0)
+  igst          Float    @default(0.0)
+  roundOff      Float    @default(0.0)
+  invoiceAmount Float    @default(0.0)
+  dueAmount     Float    @default(0.0)
+  createdAt     DateTime @default(now())
+  updatedAt     DateTime @updatedAt
+}
+
+model DebitNote {
+  id              String   @id @default(cuid())
+  debitNoteNumber String   @unique
+  debitNoteDate   String
+  partyName       String
+  taxableValue    Float    @default(0.0)
+  cgst            Float    @default(0.0)
+  sgst            Float    @default(0.0)
+  igst            Float    @default(0.0)
+  roundOff        Float    @default(0.0)
+  invoiceAmount   Float    @default(0.0)
+  dueAmount       Float    @default(0.0)
+  createdAt       DateTime @default(now())
+  updatedAt       DateTime @updatedAt
+}
+
+model SalesOrder {
+  id            String   @id @default(cuid())
+  orderNumber   String   @unique
+  orderDate     String
+  partyName     String
+  taxableValue  Float    @default(0.0)
+  cgst          Float    @default(0.0)
+  sgst          Float    @default(0.0)
+  igst          Float    @default(0.0)
+  totalAmount   Float    @default(0.0)
+  status        String   @default("Pending") // Pending, Completed, Cancelled
+  createdAt     DateTime @default(now())
+  updatedAt     DateTime @updatedAt
+}
+
+model DeliveryChallan {
+  id            String   @id @default(cuid())
+  challanNumber String   @unique
+  challanDate   String
+  partyName     String
+  taxableValue  Float    @default(0.0)
+  cgst          Float    @default(0.0)
+  sgst          Float    @default(0.0)
+  igst          Float    @default(0.0)
+  totalAmount   Float    @default(0.0)
+  status        String   @default("Dispatched") // Dispatched, Delivered, Returned
+  itemsJson     String?  // JSON string containing lines (name, size, quantity)
+  invoiceNumber String?  // Linked Sales Invoice Number (when billed)
+  billingStatus String   @default("Unbilled") // Unbilled, Billed
+  createdAt     DateTime @default(now())
+  updatedAt     DateTime @updatedAt
+}
+
+model CreditNote {
+  id               String   @id @default(cuid())
+  creditNoteNumber String   @unique
+  creditNoteDate   String
+  partyName        String
+  taxableValue     Float    @default(0.0)
+  cgst             Float    @default(0.0)
+  sgst             Float    @default(0.0)
+  igst             Float    @default(0.0)
+  roundOff         Float    @default(0.0)
+  invoiceAmount    Float    @default(0.0)
+  dueAmount        Float    @default(0.0)
+  createdAt        DateTime @default(now())
+  updatedAt        DateTime @updatedAt
+}
+
+model PurchaseInvoice {
+  id            String   @id @default(cuid())
+  invoiceNumber String   @unique
+  invoiceDate   String
+  supplierName  String
+  taxableValue  Float    @default(0.0)
+  cgst          Float    @default(0.0)
+  sgst          Float    @default(0.0)
+  igst          Float    @default(0.0)
+  roundOff      Float    @default(0.0)
+  invoiceAmount Float    @default(0.0)
+  dueAmount     Float    @default(0.0)
+  paymentStatus String   @default("Unpaid")
+  itemsJson     String?
+  createdAt     DateTime @default(now())
+  updatedAt     DateTime @updatedAt
+}
+
+model PurchaseOrder {
+  id            String   @id @default(cuid())
+  orderNumber   String   @unique
+  orderDate     String
+  supplierName  String
+  taxableValue  Float    @default(0.0)
+  cgst          Float    @default(0.0)
+  sgst          Float    @default(0.0)
+  igst          Float    @default(0.0)
+  totalAmount   Float    @default(0.0)
+  status        String   @default("Pending")
+  createdAt     DateTime @default(now())
+  updatedAt     DateTime @updatedAt
+}
+
+model PurchaseReturn {
+  id            String   @id @default(cuid())
+  returnNumber  String   @unique
+  returnDate    String
+  supplierName  String
+  taxableValue  Float    @default(0.0)
+  cgst          Float    @default(0.0)
+  sgst          Float    @default(0.0)
+  igst          Float    @default(0.0)
+  totalAmount   Float    @default(0.0)
+  createdAt     DateTime @default(now())
+  updatedAt     DateTime @updatedAt
+}
+
+model User {
+  id        String   @id @default(cuid())
+  username  String   @unique
+  email     String?  @unique
+  password  String
+  name      String   @default("Administrator")
+  role      String   @default("Super Admin")
+  phone     String?  @default("+91 9184013596")
+  status    String   @default("Active")
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+}

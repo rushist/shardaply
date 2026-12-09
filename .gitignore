@@ -32,6 +32,7 @@ yarn-error.log*
 
 # env files (can opt-in for committing if needed)
 .env*
+!.env.sync.example
 
 # vercel
 .vercel
@@ -39,3 +40,28 @@ yarn-error.log*
 # typescript
 *.tsbuildinfo
 next-env.d.ts
+
+/src/generated/prisma
+# Generated offline worker (rebuilt before dev/build and after production assets).
+/public/sw.js
+/backups/
+/.erp-auth-secret
+
+# Local business records and deployment/account state must never be published.
+*.db
+*.db-*
+*.sqlite
+*.sqlite-*
+*.sqlite3
+*.sqlite3-*
+/.netlify/
+/.deployment/
+/scratch/
+.neon
+
+# Local agent tooling and the data-bearing seed are not application source.
+/.agents/
+/.claude/
+/.windsurf/
+/skills-lock.json
+/prisma/seed.ts

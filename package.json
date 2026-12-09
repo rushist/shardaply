@@ -3,24 +3,59 @@
   "version": "0.1.0",
   "private": true,
   "scripts": {
+    "predev": "node scripts/build-service-worker.mjs",
     "dev": "next dev",
+    "prebuild": "prisma generate --config prisma7.config.ts",
     "build": "next build",
+    "postbuild": "node scripts/build-service-worker.mjs",
     "start": "next start",
+    "start:laptop": "tsx scripts/run-laptop.ts",
+    "auth:account": "tsx scripts/configure-account.ts",
+    "deploy:prepare": "node scripts/prepare-netlify.mjs",
+    "check:cloud": "tsx scripts/check-cloud-deployment.ts",
+    "test:deployment": "tsx --test scripts/deployment.test.ts",
+    "test:units": "tsx --test src/lib/itemUnits.test.ts src/lib/catalogDimensionDefaults.test.ts src/lib/unitConversions.test.ts src/lib/purchaseUnits.test.ts src/lib/salesQuantity.test.ts",
+    "test:catalog": "tsx --test src/lib/catalogItem.test.ts",
+    "test:billing": "tsx --test src/lib/billingRegression.test.ts src/lib/businessMetrics.test.ts",
+    "test:security": "tsx --test src/lib/apiAuth.test.ts src/lib/authSecret.test.ts src/lib/password.test.ts src/lib/authSessions.test.ts src/lib/spreadsheetImport.test.ts src/lib/configureAccount.test.ts src/lib/cloudAuth.test.ts src/app/api/auth/login/route.test.ts",
+    "test:offline": "tsx --test src/lib/offline/offline.test.ts src/lib/offline/service-worker.test.ts src/lib/sync/store.test.ts src/lib/sync/http.test.ts src/lib/sync/e2e.test.ts src/lib/localSync/localSync.test.ts src/lib/localSync/backup.test.ts src/lib/localSync/receiptIds.test.ts src/lib/documentNumber.test.ts src/lib/deviceSync.test.ts src/lib/pwaRoutes.test.ts src/lib/cloudAuth.test.ts src/app/api/auth/login/route.test.ts",
     "lint": "eslint"
   },
   "dependencies": {
-    "next": "16.4.0",
+    "@neon/config": "^1.14.18",
+    "@neon/env": "^2.1.21",
+    "@prisma/adapter-better-sqlite3": "^7.10.0",
+    "@prisma/client": "^7.10.0",
+    "better-sqlite3": "^13.0.3",
+    "clsx": "^2.1.1",
+    "lucide-react": "^1.55.0",
+    "next": "16.5.1",
+    "pg": "^8.23.1",
     "react": "19.3.0",
-    "react-dom": "19.3.0"
+    "react-dom": "19.3.0",
+    "recharts": "^3.10.1",
+    "tailwind-merge": "^3.7.0",
+    "xlsx": "file:vendor/xlsx-0.20.3.tgz"
+  },
+  "overrides": {
+    "@prisma/config": {
+      "effect": "3.22.1"
+    }
   },
   "devDependencies": {
+    "@electric-sql/pglite": "^0.4.3",
     "@tailwindcss/turbopack": "^4",
     "@types/node": "^20",
+    "@types/pg": "^8.23.1",
     "@types/react": "^19",
     "@types/react-dom": "^19",
+    "esbuild": "^0.28.2",
     "eslint": "^9",
-    "eslint-config-next": "16.4.0",
+    "eslint-config-next": "16.5.1",
+    "fake-indexeddb": "^6.2.8",
+    "prisma": "^7.10.0",
     "tailwindcss": "^4",
+    "tsx": "^4.23.15",
     "typescript": "^5"
   }
 }

@@ -1,0 +1,13 @@
+.env
+.env.*
+.erp-auth-secret
+*.db
+*.db-*
+*.sqlite*
+backups/
+scratch/
+.deployment/
+.agents/
+.claude/
+.windsurf/
+.git/
