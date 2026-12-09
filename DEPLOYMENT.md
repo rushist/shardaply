@@ -76,6 +76,8 @@ For `ERP_CLOUD_USERNAME`, choose a sign-in name such as `owner`. Paste the compl
 
 Select **Add a variable → Import from a .env file**, open `.deployment/netlify.env` locally and paste its complete contents into the form. Select **All scopes** and **All deploy contexts**. If existing keys conflict, choose **Update conflicts**, then **Import variables**. The optional direct URL is included for future administration; normal app traffic uses the pooled URL. Keep this file private. The laptop's `.env` and the raw `.env.neon` are separate configurations.
 
+Under **Contains secret values**, select only the two database URLs, `ERP_SYNC_TOKEN`, `AUTH_SECRET` and `ERP_CLOUD_PASSWORD_HASH`. Leave `ERP_SERVER_MODE`, `ERP_CLOUD_USERNAME` and `ERP_CLOUD_NAME` unselected. In particular, `cloud` is an ordinary configuration value that also appears in source code; marking it secret makes Netlify's secret scanner reject the build. If a non-secret variable was already marked secret, delete and recreate that variable without the secret flag. Keep secret scanning enabled.
+
 The existing `netlify.toml` already sets Node.js 22, the build command `npm run check:cloud && npm run build`, and publish directory `.next`. Netlify detects Next.js automatically.
 
 ## 5. Connect GitHub and verify the deployment
