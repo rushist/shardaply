@@ -196,11 +196,17 @@ export function OfflineSettings() {
   return <section className="rounded-lg border border-zinc-200 bg-white p-4 sm:p-6 space-y-4 text-sm">
     <div><h1 className="text-lg font-bold text-zinc-900">Offline & automatic sync</h1><p className="mt-1 text-zinc-600">Laptop: odd numbers. Phone: even numbers. Converting a challan keeps its number.</p></div>
     <dl className="grid grid-cols-2 gap-3 rounded-md bg-zinc-50 p-3 text-xs">
-      <div><dt className="text-zinc-500">This device</dt><dd className="font-semibold">{phone ? 'Phone · even' : state.cloudMode ? 'Phone · awaiting setup' : 'Laptop · odd'}</dd></div>
+      <div><dt className="text-zinc-500">This device</dt><dd className="font-semibold">{phone ? 'Phone · even' : state.cloudMode ? 'Browser · not paired' : 'Laptop · odd'}</dd></div>
       <div><dt className="text-zinc-500">Connection</dt><dd>{state.online ? 'Online' : 'Offline'}</dd></div>
       <div><dt className="text-zinc-500">Waiting to sync</dt><dd>{pending}</dd></div>
       <div><dt className="text-zinc-500">Last sync</dt><dd>{lastSync ? new Date(lastSync).toLocaleString('en-IN') : 'Not synced yet'}</dd></div>
     </dl>
+    {state.cloudMode && !phone && <div className="space-y-2 rounded-md border border-zinc-200 bg-zinc-50 p-3">
+      <p className="font-semibold text-zinc-900">Using the office laptop?</p>
+      <p className="text-zinc-600">Open the laptop app to use your existing records and odd bill numbers. Sync the laptop before setting up your phone.</p>
+      <a href="http://localhost:3000" className="inline-flex min-h-11 items-center rounded-md border border-zinc-300 bg-white px-4 font-medium">Open laptop app</a>
+      <p className="text-zinc-600">On your phone, choose <strong>Prepare this phone</strong> below. This assigns the phone’s even bill numbers to this browser.</p>
+    </div>}
     {state.error && <p role="alert" className="rounded-md border border-red-200 bg-red-50 p-3 text-red-800">{state.error}</p>}
     {state.progress && <p role="status" className="text-zinc-700">{state.progress}</p>}
     {state.laptop?.restorePending && <p role="alert" className="rounded border border-amber-300 bg-amber-50 p-3 text-amber-900">This backup needs one successful cloud sync before creating new bills or challans. This protects numbers issued after the backup.</p>}
