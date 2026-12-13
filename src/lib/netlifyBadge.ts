@@ -1,26 +1,26 @@
-/** Hide only the public hosting badge; invoice frames and the private Netlify toolbar stay intact. */
+const badgeSelector = 'iframe#nl-badge-frame, button#nl-badge.nl-badge[aria-controls="nl-card"]';
+
 export function removeNetlifyBadge() {
-  const selector = 'iframe#nl-badge-frame[title="Powered by Netlify"]';
   const removeFrom = (node: Node) => {
     if (!(node instanceof Element)) return;
-    if (node.matches(selector)) {
+    if (node.matches(badgeSelector)) {
       node.remove();
       return;
     }
-    node.querySelectorAll(selector).forEach(badge => badge.remove());
+    node.querySelectorAll(badgeSelector).forEach((badge) => badge.remove());
   };
 
-  const observer = new MutationObserver(mutations => {
+  const observer = new MutationObserver((mutations) => {
     for (const mutation of mutations) {
-      if (mutation.type === 'attributes') removeFrom(mutation.target);
-      else mutation.addedNodes.forEach(removeFrom);
+      if (mutation.type === 'childList') mutation.addedNodes.forEach(removeFrom);
+      else if (mutation.target instanceof Element && mutation.target.matches(badgeSelector)) mutation.target.remove();
     }
   });
   observer.observe(document.documentElement, {
     childList: true,
     subtree: true,
     attributes: true,
-    attributeFilter: ['id', 'title'],
+    attributeFilter: ['id', 'class', 'aria-controls'],
   });
   removeFrom(document.documentElement);
   return () => observer.disconnect();

@@ -16,8 +16,9 @@ body {
   -webkit-font-smoothing: antialiased;
 }
 
-/* Prevent a flash before the client guard removes Netlify's public badge frame. */
-iframe#nl-badge-frame[title="Powered by Netlify"] {
+/* Hide the public badge before the client guard runs. */
+iframe#nl-badge-frame,
+button#nl-badge.nl-badge[aria-controls="nl-card"] {
   display: none !important;
 }
 
