@@ -1,5 +1,8 @@
 'use client';
 
+import { PdfDownloadButton } from '@/components/PdfDownloadButton';
+import { downloadPdfBlob, fetchPdf } from '@/lib/pdfDownload';
+
 import React, { Suspense, useState, useEffect, useRef } from 'react';
 import { useRouter, useSearchParams } from 'next/navigation';
 import Link from 'next/link';
@@ -664,47 +667,38 @@ function SalesEditor() {
       .trim();
     const invoicePdfFileName = `${invoiceNumber}-${cleanCustomer}-${cleanDate}.pdf`;
 
+    let pdfDownloaded = false;
     try {
-      const pdfRes = await fetch(
-        `/api/sales/pdf?invoice=${invoiceNumber}&size=${printPaperSize}&bank=${includeBankDetails}`
+      const pdfBlob = await fetchPdf(
+        `/api/sales/pdf?invoice=${encodeURIComponent(invoiceNumber)}&size=${printPaperSize}&bank=${includeBankDetails}`,
       );
-      if (pdfRes.ok) {
-        const pdfBlob = await pdfRes.blob();
-        const pdfFile = new File([pdfBlob], invoicePdfFileName, {
-          type: 'application/pdf',
+      const pdfFile = new File([pdfBlob], invoicePdfFileName, {
+        type: 'application/pdf',
+      });
+
+      if (
+        typeof navigator !== 'undefined' &&
+        navigator.canShare &&
+        navigator.canShare({ files: [pdfFile] })
+      ) {
+        await navigator.share({
+          files: [pdfFile],
+          title: `Tax Invoice #${invoiceNumber}`,
+          text: msg,
         });
-
-        if (
-          typeof navigator !== 'undefined' &&
-          navigator.canShare &&
-          navigator.canShare({ files: [pdfFile] })
-        ) {
-          await navigator.share({
-            files: [pdfFile],
-            title: `Tax Invoice #${invoiceNumber}`,
-            text: msg,
-          });
-          showNotification(`Invoice PDF shared via WhatsApp!`);
-          setShowWhatsAppModal(false);
-          return;
-        }
-
-        // On desktop without Web Share: automatically trigger PDF download
-        const dlUrl = URL.createObjectURL(pdfBlob);
-        const a = document.createElement('a');
-        a.href = dlUrl;
-        a.download = invoicePdfFileName;
-        document.body.appendChild(a);
-        a.click();
-        document.body.removeChild(a);
-        setTimeout(() => URL.revokeObjectURL(dlUrl), 5000);
+        showNotification(`Invoice PDF shared via WhatsApp!`);
+        setShowWhatsAppModal(false);
+        return;
       }
+
+      downloadPdfBlob(pdfBlob, invoicePdfFileName);
+      pdfDownloaded = true;
     } catch (e) {
       console.warn('PDF share/download fallback:', e);
     }
 
     window.open(`https://wa.me/${fullNumber}?text=${encodeURIComponent(msg)}`, '_blank');
-    showNotification(`PDF downloaded & opening WhatsApp for #${invoiceNumber}...`);
+    showNotification(pdfDownloaded ? 'PDF downloaded. Opening WhatsApp…' : 'Opening WhatsApp without a PDF attachment.');
     setShowWhatsAppModal(false);
   };
 
@@ -5848,17 +5842,16 @@ function SalesEditor() {
               <span className="font-semibold text-[11px]">Bank / UPI Details</span>
             </label>
 
-            <a
-              href={`/api/sales/pdf?invoice=${invoiceNumber}&size=${printPaperSize}&bank=${includeBankDetails}`}
-              download={`${invoiceNumber}-${(invoicePartyName).replace(/[/\\:*?"<>|]/g, '').replace(/\s+/g, ' ').trim()}-${invoiceDate.replace(/[/\\:*?"<>|]/g, '-').trim()}.pdf`}
-              target="_blank"
-              rel="noopener noreferrer"
+            <PdfDownloadButton
+              src={`/api/sales/pdf?invoice=${encodeURIComponent(invoiceNumber)}&size=${printPaperSize}&bank=${includeBankDetails}`}
+              filename={`${invoiceNumber}-${(invoicePartyName).replace(/[/\\:*?"<>|]/g, '').replace(/\s+/g, ' ').trim()}-${invoiceDate.replace(/[/\\:*?"<>|]/g, '-').trim()}.pdf`}
+              onError={showNotification}
               className="px-3.5 py-1 bg-rose-600 hover:bg-rose-700 text-white rounded text-xs font-bold shadow-xs cursor-pointer flex items-center gap-1.5 transition-colors"
               title="Download Tax Invoice PDF"
             >
               <Download size={14} />
               <span>Download PDF</span>
-            </a>
+            </PdfDownloadButton>
 
             <button
               type="button"
@@ -6621,17 +6614,16 @@ function SalesEditor() {
 
             {/* Modal Footer */}
             <div className="bg-zinc-50 px-5 py-3 border-t border-zinc-200 flex items-center justify-between gap-2">
-              <a
-                href={`/api/sales/pdf?invoice=${invoiceNumber}&size=${printPaperSize}&bank=${includeBankDetails}`}
-                download={`${invoiceNumber}-${(invoicePartyName).replace(/[/\\:*?"<>|]/g, '').replace(/\s+/g, ' ').trim()}-${invoiceDate.replace(/[/\\:*?"<>|]/g, '-').trim()}.pdf`}
-                target="_blank"
-                rel="noopener noreferrer"
+              <PdfDownloadButton
+                src={`/api/sales/pdf?invoice=${encodeURIComponent(invoiceNumber)}&size=${printPaperSize}&bank=${includeBankDetails}`}
+                filename={`${invoiceNumber}-${(invoicePartyName).replace(/[/\\:*?"<>|]/g, '').replace(/\s+/g, ' ').trim()}-${invoiceDate.replace(/[/\\:*?"<>|]/g, '-').trim()}.pdf`}
+                onError={showNotification}
                 className="px-4 py-2 text-xs font-bold text-rose-700 hover:bg-rose-50 border border-rose-300 rounded-lg transition-colors flex items-center gap-1.5"
                 title="Download Invoice PDF"
               >
                 <Download size={14} />
                 <span>Download PDF</span>
-              </a>
+              </PdfDownloadButton>
               <div className="flex items-center gap-2">
                 <button
                   type="button"

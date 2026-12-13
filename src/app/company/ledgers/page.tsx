@@ -1,5 +1,8 @@
 'use client';
 
+import { PdfDownloadButton } from '@/components/PdfDownloadButton';
+import { downloadPdfBlob, fetchPdf } from '@/lib/pdfDownload';
+
 import { formatPartyName, partyNameKey } from '@/lib/partyName';
 
 import React, { useState, useEffect } from 'react';
@@ -262,44 +265,35 @@ export default function LedgersPage() {
     msg += `Phone: 9372722722 / 9270702121`;
 
     // Download Statement PDF & share if possible
+    let pdfDownloaded = false;
     try {
-      const pdfRes = await fetch(`/api/ledgers/${client.id}/pdf`);
-      if (pdfRes.ok) {
-        const pdfBlob = await pdfRes.blob();
-        const fileName = `${client.name.replace(/\s+/g, '_')}_Statement.pdf`;
-        const pdfFile = new File([pdfBlob], fileName, { type: 'application/pdf' });
+      const pdfBlob = await fetchPdf(`/api/ledgers/${encodeURIComponent(client.id)}/pdf`);
+      const fileName = `${client.name.replace(/\s+/g, '_')}_Statement.pdf`;
+      const pdfFile = new File([pdfBlob], fileName, { type: 'application/pdf' });
 
-        if (
-          typeof navigator !== 'undefined' &&
-          navigator.canShare &&
-          navigator.canShare({ files: [pdfFile] })
-        ) {
-          await navigator.share({
-            files: [pdfFile],
-            title: `Account Statement - ${client.name}`,
-            text: msg,
-          });
-          showToast('Statement PDF shared to WhatsApp!', 'success');
-          setShowStatementWhatsAppModal(false);
-          return;
-        }
-
-        // On desktop: automatically trigger PDF download so user can drop it directly into the chat
-        const dlUrl = URL.createObjectURL(pdfBlob);
-        const a = document.createElement('a');
-        a.href = dlUrl;
-        a.download = fileName;
-        document.body.appendChild(a);
-        a.click();
-        document.body.removeChild(a);
-        setTimeout(() => URL.revokeObjectURL(dlUrl), 5000);
+      if (
+        typeof navigator !== 'undefined' &&
+        navigator.canShare &&
+        navigator.canShare({ files: [pdfFile] })
+      ) {
+        await navigator.share({
+          files: [pdfFile],
+          title: `Account Statement - ${client.name}`,
+          text: msg,
+        });
+        showToast('Statement PDF shared to WhatsApp!', 'success');
+        setShowStatementWhatsAppModal(false);
+        return;
       }
+
+      downloadPdfBlob(pdfBlob, fileName);
+      pdfDownloaded = true;
     } catch (e) {
       console.warn('Statement PDF download fallback:', e);
     }
 
     window.open(`https://wa.me/${fullNumber}?text=${encodeURIComponent(msg)}`, '_blank');
-    showToast(`Statement PDF downloaded & opening WhatsApp for ${client.name}...`, 'success');
+    showToast(pdfDownloaded ? 'Statement PDF downloaded. Opening WhatsApp…' : 'Opening WhatsApp without a statement PDF.', pdfDownloaded ? 'success' : 'error');
     setShowStatementWhatsAppModal(false);
   };
 
@@ -898,16 +892,15 @@ export default function LedgersPage() {
                         >
                           <Eye size={13} />
                         </button>
-                        <a
-                          href={`/api/ledgers/${item.id}/pdf`}
-                          download={`${item.name.replace(/\s+/g, '_')}_Statement.pdf`}
-                          target="_blank"
-                          rel="noopener noreferrer"
+                        <PdfDownloadButton
+                          src={`/api/ledgers/${encodeURIComponent(item.id)}/pdf`}
+                          filename={`${item.name.replace(/\s+/g, '_')}_Statement.pdf`}
+                          onError={showToast}
                           title="Download Statement PDF"
                           className="hover:text-rose-600 p-1 rounded hover:bg-zinc-100 text-zinc-500 transition-colors"
                         >
                           <Download size={13} />
-                        </a>
+                        </PdfDownloadButton>
                         <button
                           type="button"
                           onClick={() => {
@@ -1478,17 +1471,16 @@ export default function LedgersPage() {
                 </div>
               </div>
               <div className="flex flex-wrap items-center gap-2">
-                <a
-                  href={`/api/ledgers/${statementData.client.id}/pdf?includeBank=${includeStatementBankDetails}`}
-                  download={`${statementData.client.name.replace(/\s+/g, '_')}_Statement.pdf`}
-                  target="_blank"
-                  rel="noopener noreferrer"
+                <PdfDownloadButton
+                  src={`/api/ledgers/${encodeURIComponent(statementData.client.id)}/pdf?includeBank=${includeStatementBankDetails}`}
+                  filename={`${statementData.client.name.replace(/\s+/g, '_')}_Statement.pdf`}
+                  onError={showToast}
                   className="px-3 py-1 bg-rose-600 hover:bg-rose-700 text-white rounded text-xs font-bold flex items-center gap-1.5 transition-colors cursor-pointer shadow-xs"
                   title="Download Statement PDF"
                 >
                   <Download size={13} />
                   <span>Download PDF</span>
-                </a>
+                </PdfDownloadButton>
                 <button
                   type="button"
                   onClick={() => setShowStatementWhatsAppModal(true)}
@@ -1968,17 +1960,16 @@ export default function LedgersPage() {
             </div>
 
             <div className="bg-zinc-50 px-5 py-3 border-t border-zinc-200 flex items-center justify-between gap-2">
-              <a
-                href={`/api/ledgers/${statementData.client.id}/pdf`}
-                download={`${statementData.client.name.replace(/\s+/g, '_')}_Statement.pdf`}
-                target="_blank"
-                rel="noopener noreferrer"
+              <PdfDownloadButton
+                src={`/api/ledgers/${encodeURIComponent(statementData.client.id)}/pdf`}
+                filename={`${statementData.client.name.replace(/\s+/g, '_')}_Statement.pdf`}
+                onError={showToast}
                 className="px-3.5 py-1.5 text-xs font-bold text-rose-700 hover:bg-rose-50 border border-rose-300 rounded-lg flex items-center gap-1.5 transition-colors"
                 title="Download Statement PDF"
               >
                 <Download size={14} />
                 <span>Download PDF</span>
-              </a>
+              </PdfDownloadButton>
               <div className="flex items-center gap-2">
                 <button
                   type="button"

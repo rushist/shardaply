@@ -9,6 +9,7 @@ import { recordDefaults } from './defaults';
 import type { JsonObject, SyncOperation, SyncRecord, SyncResponse, SyncTable } from '../sync/protocol';
 import { reportRoutes } from '../pwaRoutes';
 import { reportFromTables } from './reports';
+import { fetchPdf } from '../pdfDownload';
 
 const unreachable: typeof fetch = async () => { throw new Error('Network was called during a local operation.'); };
 const user = { userId: 'operator', username: 'test', role: 'Super Admin', name: 'Offline Operator' };
@@ -114,6 +115,22 @@ test('multiple dated ledger payments appear on the sales invoice, statement, and
   assert.ok(!pdfText.includes('(Unused Charge)'));
   const ledgerPdf = await api('ledgers/customer/pdf?includeBank=false');
   assert.equal((await ledgerPdf.text()).slice(0, 4), '%PDF');
+});
+
+test('the PDF download fetch uses prepared device records when the cloud rejects direct requests', async (t) => {
+  const rejectDirectRequest = t.mock.fn(async () => Response.json({ error: 'Set up this device before using the cloud workspace.' }, { status: 409 }));
+  t.mock.method(globalThis, 'fetch', (url: string) => offlineFetch(url, undefined, rejectDirectRequest));
+
+  await assert.rejects(fetchPdf('/api/sales/pdf?invoice=2'), /Set up this device/);
+  assert.equal(rejectDirectRequest.mock.callCount(), 1);
+
+  await setup();
+  const sale = await post('sales', invoice());
+  const invoicePdf = await fetchPdf(`/api/sales/pdf?invoice=${sale.invoiceNumber}&size=A5&bank=false`);
+  const statementPdf = await fetchPdf('/api/ledgers/customer/pdf?includeBank=false');
+  assert.match(await invoicePdf.text(), /^%PDF/);
+  assert.match(await statementPdf.text(), /^%PDF/);
+  assert.equal(rejectDirectRequest.mock.callCount(), 1);
 });
 
 test('local catalog creates retain secondary units and relate them in all reads', async () => {

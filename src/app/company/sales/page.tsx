@@ -1,5 +1,8 @@
 'use client';
 
+import { PdfDownloadButton } from '@/components/PdfDownloadButton';
+import { downloadPdfBlob, fetchPdf } from '@/lib/pdfDownload';
+
 import React, { useState, useEffect } from 'react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
@@ -241,11 +244,6 @@ export default function SalesPage() {
       msg += `A/C: 50200084930219 | IFSC: HDFC0000214\n`;
       msg += `UPI: 9372722722@upi\n`;
     }
-    if (typeof window !== 'undefined') {
-      msg += `━━━━━━━━━━━━━━━━━━━━━\n`;
-      msg += `*Download / View Official Bill PDF:*\n`;
-      msg += `${window.location.origin}/api/sales/pdf?invoice=${sale.invoiceNumber}\n`;
-    }
     msg += `━━━━━━━━━━━━━━━━━━━━━\n`;
     msg += `Thank you for your business! 🙏\n`;
     msg += `*Shri Sharda Traders, Nandurbar*\n`;
@@ -339,50 +337,41 @@ export default function SalesPage() {
       .trim();
     const invoicePdfFileName = `${whatsAppModalSale.invoiceNumber}-${cleanCustomer}-${cleanDate}.pdf`;
 
+    let pdfDownloaded = false;
     try {
-      const pdfRes = await fetch(
-        `/api/sales/pdf?invoice=${whatsAppModalSale.invoiceNumber}&size=${printPaperSize}&bank=${includeBankDetails}`
+      const pdfBlob = await fetchPdf(
+        `/api/sales/pdf?invoice=${encodeURIComponent(whatsAppModalSale.invoiceNumber)}&size=${printPaperSize}&bank=${includeBankDetails}`,
       );
-      if (pdfRes.ok) {
-        const pdfBlob = await pdfRes.blob();
-        const pdfFile = new File([pdfBlob], invoicePdfFileName, {
-          type: 'application/pdf',
+      const pdfFile = new File([pdfBlob], invoicePdfFileName, {
+        type: 'application/pdf',
+      });
+
+      if (
+        typeof navigator !== 'undefined' &&
+        navigator.canShare &&
+        navigator.canShare({ files: [pdfFile] })
+      ) {
+        const shareText = generateWhatsAppMessage(whatsAppModalSale, includeBankDetails);
+        await navigator.share({
+          files: [pdfFile],
+          title: `Tax Invoice #${whatsAppModalSale.invoiceNumber}`,
+          text: shareText,
         });
-
-        if (
-          typeof navigator !== 'undefined' &&
-          navigator.canShare &&
-          navigator.canShare({ files: [pdfFile] })
-        ) {
-          const shareText = generateWhatsAppMessage(whatsAppModalSale, includeBankDetails);
-          await navigator.share({
-            files: [pdfFile],
-            title: `Tax Invoice #${whatsAppModalSale.invoiceNumber}`,
-            text: shareText,
-          });
-          showToast(`Invoice PDF shared via WhatsApp!`, 'success');
-          setWhatsAppModalSale(null);
-          return;
-        }
-
-        // On desktop without Web Share: automatically download PDF so user can attach it directly in chat
-        const dlUrl = URL.createObjectURL(pdfBlob);
-        const a = document.createElement('a');
-        a.href = dlUrl;
-        a.download = invoicePdfFileName;
-        document.body.appendChild(a);
-        a.click();
-        document.body.removeChild(a);
-        setTimeout(() => URL.revokeObjectURL(dlUrl), 5000);
+        showToast(`Invoice PDF shared via WhatsApp!`, 'success');
+        setWhatsAppModalSale(null);
+        return;
       }
+
+      downloadPdfBlob(pdfBlob, invoicePdfFileName);
+      pdfDownloaded = true;
     } catch (e) {
       console.warn('PDF share/download fallback:', e);
     }
 
-    // Open WhatsApp Web with pre-filled message + direct PDF link
+    // Open WhatsApp Web so the downloaded PDF can be attached to the message.
     const text = generateWhatsAppMessage(whatsAppModalSale, includeBankDetails);
     window.open(`https://wa.me/${fullNumber}?text=${encodeURIComponent(text)}`, '_blank');
-    showToast(`PDF downloaded & opening WhatsApp for #${whatsAppModalSale.invoiceNumber}...`, 'success');
+    showToast(pdfDownloaded ? 'PDF downloaded. Opening WhatsApp…' : 'Opening WhatsApp without a PDF attachment.', pdfDownloaded ? 'success' : 'error');
     setWhatsAppModalSale(null);
   };
 
@@ -1117,16 +1106,15 @@ export default function SalesPage() {
                         >
                           <FileText size={13} />
                         </button>
-                        <a
-                          href={`/api/sales/pdf?invoice=${sale.invoiceNumber}&size=A5&bank=false`}
-                          download={`${sale.invoiceNumber}-${(sale.partyName || 'Customer').replace(/[/\\:*?"<>|]/g, '').replace(/\s+/g, ' ').trim()}-${(sale.invoiceDate || '').replace(/[/\\:*?"<>|]/g, '-').trim()}.pdf`}
-                          target="_blank"
-                          rel="noopener noreferrer"
+                        <PdfDownloadButton
+                          src={`/api/sales/pdf?invoice=${encodeURIComponent(sale.invoiceNumber)}&size=A5&bank=false`}
+                          filename={`${sale.invoiceNumber}-${(sale.partyName || 'Customer').replace(/[/\\:*?"<>|]/g, '').replace(/\s+/g, ' ').trim()}-${(sale.invoiceDate || '').replace(/[/\\:*?"<>|]/g, '-').trim()}.pdf`}
+                          onError={showToast}
                           title="Download Invoice PDF"
                           className="hover:text-rose-600 p-1 rounded hover:bg-zinc-100 text-zinc-500 transition-colors"
                         >
                           <Download size={13} />
-                        </a>
+                        </PdfDownloadButton>
                         <button
                           type="button"
                           onClick={() => handleOpenWhatsAppModal(sale)}
@@ -1464,17 +1452,16 @@ export default function SalesPage() {
 
             {/* Modal Footer */}
             <div className="bg-zinc-50 px-5 py-3 border-t border-zinc-200 flex items-center justify-between gap-2">
-              <a
-                href={`/api/sales/pdf?invoice=${whatsAppModalSale.invoiceNumber}&size=${printPaperSize}&bank=${includeBankDetails}`}
-                download={`${whatsAppModalSale.invoiceNumber}-${(whatsAppModalSale.partyName || 'Customer').replace(/[/\\:*?"<>|]/g, '').replace(/\s+/g, ' ').trim()}-${(whatsAppModalSale.invoiceDate || '').replace(/[/\\:*?"<>|]/g, '-').trim()}.pdf`}
-                target="_blank"
-                rel="noopener noreferrer"
+              <PdfDownloadButton
+                src={`/api/sales/pdf?invoice=${encodeURIComponent(whatsAppModalSale.invoiceNumber)}&size=${printPaperSize}&bank=${includeBankDetails}`}
+                filename={`${whatsAppModalSale.invoiceNumber}-${(whatsAppModalSale.partyName || 'Customer').replace(/[/\\:*?"<>|]/g, '').replace(/\s+/g, ' ').trim()}-${(whatsAppModalSale.invoiceDate || '').replace(/[/\\:*?"<>|]/g, '-').trim()}.pdf`}
+                onError={showToast}
                 className="px-4 py-2 text-xs font-bold text-rose-700 hover:bg-rose-50 border border-rose-300 rounded-lg transition-colors flex items-center gap-1.5"
                 title="Download Invoice PDF"
               >
                 <Download size={14} />
                 <span>Download PDF</span>
-              </a>
+              </PdfDownloadButton>
               <div className="flex items-center gap-2">
                 <button
                   type="button"
@@ -1562,17 +1549,16 @@ export default function SalesPage() {
                 <span className="font-semibold text-[11px]">Bank / UPI Details</span>
               </label>
 
-              <a
-                href={`/api/sales/pdf?invoice=${billPreviewSale.invoiceNumber}&size=${printPaperSize}&bank=${includeBankDetails}`}
-                download={`${billPreviewSale.invoiceNumber}-${(billPreviewSale.partyName || 'Customer').replace(/[/\\:*?"<>|]/g, '').replace(/\s+/g, ' ').trim()}-${(billPreviewSale.invoiceDate || '').replace(/[/\\:*?"<>|]/g, '-').trim()}.pdf`}
-                target="_blank"
-                rel="noopener noreferrer"
+              <PdfDownloadButton
+                src={`/api/sales/pdf?invoice=${encodeURIComponent(billPreviewSale.invoiceNumber)}&size=${printPaperSize}&bank=${includeBankDetails}`}
+                filename={`${billPreviewSale.invoiceNumber}-${(billPreviewSale.partyName || 'Customer').replace(/[/\\:*?"<>|]/g, '').replace(/\s+/g, ' ').trim()}-${(billPreviewSale.invoiceDate || '').replace(/[/\\:*?"<>|]/g, '-').trim()}.pdf`}
+                onError={showToast}
                 className="px-3.5 py-1 bg-rose-600 hover:bg-rose-700 text-white rounded text-xs font-bold shadow-xs cursor-pointer flex items-center gap-1.5 transition-colors"
                 title="Download Tax Invoice PDF"
               >
                 <Download size={14} />
                 <span>Download PDF</span>
-              </a>
+              </PdfDownloadButton>
 
               <button
                 type="button"
