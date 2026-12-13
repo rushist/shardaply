@@ -16,6 +16,11 @@ body {
   -webkit-font-smoothing: antialiased;
 }
 
+/* Prevent a flash before the client guard removes Netlify's public badge frame. */
+iframe#nl-badge-frame[title="Powered by Netlify"] {
+  display: none !important;
+}
+
 /* Leave room for the hosting badge below phone navigation and save actions. */
 @media screen and (max-width: 767px) {
   .workspace-shell,
