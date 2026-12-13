@@ -142,6 +142,7 @@ export default function EstimateQuotePage() {
 
     const payload = {
       fromEstimateDocNo: item.documentNumber,
+      documentDate: item.documentDate,
       partyName: item.partyName,
       billingAddress: billingAddr,
       shippingAddress: shippingAddr,
@@ -151,11 +152,10 @@ export default function EstimateQuotePage() {
 
     try {
       sessionStorage.setItem('convert_estimate_to_sale', JSON.stringify(payload));
-      router.push('/company/sales/create?fromEstimate=true');
     } catch (err) {
       console.error('Error saving estimate conversion data:', err);
-      router.push(`/company/sales/create?fromEstimate=${item.documentNumber}`);
     }
+    router.push(`/company/sales/create?fromEstimate=${encodeURIComponent(item.documentNumber)}`);
   };
 
   const handleExportExcel = () => {

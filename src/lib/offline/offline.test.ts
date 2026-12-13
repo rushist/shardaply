@@ -45,8 +45,11 @@ test('phone allocates even numbers atomically across sales and challans, convers
   assert.equal(challan.challanNumber, '2');
   const bill = await post('sales', invoice());
   assert.equal(bill.invoiceNumber, '4');
-  const converted = await post('sales', invoice({ fromChallanNumber: '2' }));
+  const conversion = invoice({ fromChallanNumber: '2', invoiceDate: '09-12-2026' });
+  const converted = await post('sales', conversion);
   assert.equal(converted.invoiceNumber, '2');
+  assert.equal(converted.invoiceDate, '01-12-2026');
+  assert.equal((await post('sales', conversion)).id, converted.id);
   const saved = (await (await api('delivery-challans?id=' + challan.id)).json())[0];
   assert.equal(saved.billingStatus, 'Billed');
   assert.equal(saved.invoiceNumber, '2');
@@ -84,7 +87,11 @@ test('failed invoice save rolls back both business records and the outbox', asyn
 
 test('multiple dated ledger payments appear on the sales invoice, statement, and PDF without networking', async () => {
   await setup();
-  const sale = await post('sales', invoice({ paidAmount: 20, paymentDate: '2026-11-30', paymentMode: 'Cash' }));
+  const sale = await post('sales', invoice({ partyName: 'altaf BHAI', paidAmount: 20, paymentDate: '2026-11-30', paymentMode: 'Cash',
+    itemsJson: JSON.stringify({ items: [{ itemName: 'Nails', quantity: 2, total: 70 }], additionalCharges: [
+      { ledgerId: 'Freight', amount: 20 }, { ledgerId: 'Packing', amount: 10 }, { ledgerId: 'Unused Charge', amount: 0 },
+    ] }) }));
+  assert.equal((await api('ledgers', 'POST', { name: 'ALTAF BHAI ', groupId: 'customers' })).status, 409);
   for (const entry of [{ id: 'receipt-2', date: '2026-12-01', amount: 30 }, { id: 'receipt-3', date: '2026-12-02', amount: 10 }]) {
     const body = { invoiceId: sale.id, paymentId: entry.id, date: entry.date, amount: entry.amount, mode: 'UPI' };
     await post('ledgers/customer/payments', body);
@@ -101,7 +108,10 @@ test('multiple dated ledger payments appear on the sales invoice, statement, and
   assert.equal(tooMuch.status, 400);
   const pdf = await api('sales/pdf?invoice=2&size=A5');
   assert.equal(pdf.headers.get('Content-Type'), 'application/pdf');
-  assert.equal((await pdf.text()).slice(0, 4), '%PDF');
+  const pdfText = await pdf.text();
+  assert.equal(pdfText.slice(0, 4), '%PDF');
+  for (const label of ['(Freight)', '(Packing)', '(20.00)', '(10.00)']) assert.ok(pdfText.includes(label), label);
+  assert.ok(!pdfText.includes('(Unused Charge)'));
   const ledgerPdf = await api('ledgers/customer/pdf?includeBank=false');
   assert.equal((await ledgerPdf.text()).slice(0, 4), '%PDF');
 });

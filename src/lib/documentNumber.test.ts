@@ -92,6 +92,7 @@ test('laptop sales and challans reserve odd numbers and conversion keeps its num
     assert.equal(await nextDocumentNumber(), '19');
     const legacyBill = await created(await saleRequest({ createOnly: true, fromChallanNumber: legacy.challanNumber }));
     assert.equal(legacyBill.invoiceNumber, 'DC-1006');
+    assert.equal(legacyBill.invoiceDate, '15-11-2026');
     assert.equal(await nextDocumentNumber(), '19');
 
     const lastSale = await created(await saleRequest({ createOnly: true, autoGenerateChallan: false }));

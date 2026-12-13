@@ -6,6 +6,10 @@ export const INVOICE_PAPER = {
 
 export type InvoicePaperSize = keyof typeof INVOICE_PAPER;
 
+export function invoiceClock(timestamp: string) {
+  return timestamp.replace(/^\d{1,2}[-/]\d{1,2}[-/]\d{4}[,\s]+/, '');
+}
+
 export function getInvoicePaperSize(size: string | null): InvoicePaperSize {
   return size === 'A4' || size === 'A6' ? size : 'A5';
 }

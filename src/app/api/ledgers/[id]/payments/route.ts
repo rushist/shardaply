@@ -3,6 +3,7 @@ import { NextRequest, NextResponse } from 'next/server';
 import prisma from '@/lib/prisma';
 import { getSalePayments, parseSalePayment, paymentModes, paymentTotals, toPaise } from '@/lib/salePayments';
 import { nextRecordTime } from '@/lib/saleSave';
+import { partyNameKey } from '@/lib/partyName';
 
 export async function POST(req: NextRequest, { params }: { params: Promise<{ id: string }> }) {
   const access = await requireApiAccess(req);
@@ -19,8 +20,8 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
     const ledger = await prisma.ledger.findUnique({ where: { id } });
     if (!ledger) return NextResponse.json({ error: 'Ledger not found.' }, { status: 404 });
 
-    const sale = await prisma.saleInvoice.findFirst({ where: { id: body.invoiceId, partyName: ledger.name } });
-    if (!sale) return NextResponse.json({ error: 'Invoice not found on this ledger.' }, { status: 404 });
+    const sale = await prisma.saleInvoice.findUnique({ where: { id: body.invoiceId } });
+    if (!sale || partyNameKey(sale.partyName) !== partyNameKey(ledger.name)) return NextResponse.json({ error: 'Invoice not found on this ledger.' }, { status: 404 });
 
     const payments = getSalePayments(sale);
     if (payments.some((entry) => entry.id === body.paymentId)) return NextResponse.json({ success: true });
@@ -32,7 +33,7 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
 
     payments.push({ ...payment, id: body.paymentId });
     const updated = await prisma.saleInvoice.updateMany({
-      where: { id: sale.id, updatedAt: sale.updatedAt, paymentsJson: sale.paymentsJson, partyName: ledger.name },
+      where: { id: sale.id, updatedAt: sale.updatedAt, paymentsJson: sale.paymentsJson, partyName: sale.partyName },
       data: {
         updatedAt: new Date(nextRecordTime(sale.updatedAt)),
         ...paymentTotals(sale.invoiceAmount, payments),

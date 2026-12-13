@@ -1,6 +1,7 @@
 // Pure TypeScript Dependency-Free PDF Generator for ERP
 
-import { INVOICE_PAPER, type InvoicePaperSize } from './invoicePaper';
+import { INVOICE_PAPER, invoiceClock, type InvoicePaperSize } from './invoicePaper';
+import { getInvoiceCharges } from './invoiceCharges';
 import { getSalesPriceUnitSuffix, getSalesQuantityDisplay, getSalesQuantityOptions, getSalesUnitPriceDisplay } from './salesQuantity';
 
 const POINTS_PER_MM = 72 / 25.4;
@@ -225,7 +226,7 @@ export function generateSaleInvoicePdf(
   doc.text(String(sale.invoiceDate || ''), pad + contentW - 8, my, 7.5 * scale, false, 'right');
   my += 11 * scale;
   doc.text('Time (IST):', metaSplitX + 8, my, 7.5 * scale);
-  doc.text(String(sale.invoiceTime || 'IST'), pad + contentW - 8, my, 7.5 * scale, false, 'right');
+  doc.text(invoiceClock(String(sale.invoiceTime || 'IST')), pad + contentW - 8, my, 7.5 * scale, false, 'right');
 
   const afterCompanyY = topInfoY + companyH;
   doc.line(pad, afterCompanyY, pad + contentW, afterCompanyY, 1);
@@ -239,6 +240,7 @@ export function generateSaleInvoicePdf(
   let parsedPhone = '';
   let parsedAddress = '';
   let parsedItems: any[] = [];
+  let charges: ReturnType<typeof getInvoiceCharges> = [];
   let parsedPaymentMode = sale.paymentMode || (sale.paymentStatus === 'Unpaid' ? 'Credit' : 'Cash');
   let parsedUpiId = sale.upiId || '';
   let parsedTxnId = sale.transactionId || '';
@@ -249,6 +251,7 @@ export function generateSaleInvoicePdf(
       if (p.partyPhone) parsedPhone = p.partyPhone;
       if (p.billingAddress) parsedAddress = p.billingAddress;
       if (Array.isArray(p.items)) parsedItems = p.items;
+      charges = getInvoiceCharges(p.additionalCharges);
       if (p.paymentMode) parsedPaymentMode = p.paymentMode;
       if (p.upiId) parsedUpiId = p.upiId;
       if (p.transactionId) parsedTxnId = p.transactionId;
@@ -294,12 +297,13 @@ export function generateSaleInvoicePdf(
 
   // Parse or Fallback items
   if (parsedItems.length === 0) {
+    const fallbackAmount = (sale.taxableValue || sale.invoiceAmount || 0) - charges.reduce((sum, charge) => sum + charge.amount, 0);
     parsedItems = [{
       itemName: 'Commercial Plywood / Goods',
       quantity: 1,
       uom: 'PCS',
-      unitPrice: sale.taxableValue || sale.invoiceAmount || 0,
-      total: sale.taxableValue || sale.invoiceAmount || 0,
+      unitPrice: fallbackAmount,
+      total: fallbackAmount,
     }];
   }
 
@@ -317,7 +321,7 @@ export function generateSaleInvoicePdf(
   let rowY = thY + thH;
   const rowHeight = 17 * scale;
 
-  parsedItems.forEach((it: any, idx: number) => {
+  const startRow = () => {
     if (rowY + rowHeight > tableBottomY) {
       drawTableDividers(rowY);
       doc.addPage();
@@ -327,7 +331,14 @@ export function generateSaleInvoicePdf(
       drawTableHeader();
       rowY = thY + thH;
     }
+    rowY += 12 * scale;
+  };
+  const finishRow = () => {
+    rowY += 5 * scale;
+    doc.line(colX0, rowY, colX6, rowY, 0.6);
+  };
 
+  parsedItems.forEach((it: any, idx: number) => {
     const quantityDisplay = getSalesQuantityDisplay(it);
     const priceUnitSuffix = getSalesPriceUnitSuffix(it);
     const hasSec = Boolean(it.secondaryUom) && !getSalesQuantityOptions(it).length;
@@ -338,7 +349,7 @@ export function generateSaleInvoicePdf(
     const unitRateStr = unitPrice > 0 ? `${unitPrice.toFixed(2)}${priceUnitSuffix ? `/${priceUnitSuffix}` : ''}` : '-';
     const totalStr = Number(it.total || it.priceOfQuantity || 0).toLocaleString('en-IN', { minimumFractionDigits: 2 });
 
-    rowY += 12 * scale;
+    startRow();
     doc.text(String(idx + 1), (colX0 + colX1) / 2, rowY, 7 * scale, false, 'center');
     doc.text(printedName.slice(0, 36), colX1 + 4, rowY, 7.5 * scale, true);
     doc.text(qtyStr, colX3 - 4, rowY, 7.5 * scale, true, 'right');
@@ -346,8 +357,14 @@ export function generateSaleInvoicePdf(
     doc.text(unitRateStr, colX5 - 4, rowY, 7 * scale, false, 'right');
     doc.text(totalStr, colX6 - 4, rowY, 7.5 * scale, true, 'right');
 
-    rowY += 5 * scale;
-    doc.line(colX0, rowY, colX6, rowY, 0.6);
+    finishRow();
+  });
+
+  charges.forEach(({ name, amount }) => {
+    startRow();
+    doc.text(name, colX1 + 4, rowY, 7.5 * scale, true);
+    doc.text(amount.toLocaleString('en-IN', { minimumFractionDigits: 2 }), colX6 - 4, rowY, 7.5 * scale, true, 'right');
+    finishRow();
   });
 
   // Dynamic blank padding rows with horizontal lines to fill empty table space

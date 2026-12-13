@@ -1,6 +1,8 @@
 import { requireApiAccess } from '@/lib/apiAuth';
 import { NextRequest, NextResponse } from 'next/server';
 import prisma from '@/lib/prisma';
+import { partyNameKey } from '@/lib/partyName';
+import { assertUniqueLedgerName, DuplicateLedgerNameError } from '@/lib/ledgerName';
 
 export async function GET(req: NextRequest) {
   const access = await requireApiAccess(req);
@@ -48,7 +50,7 @@ export async function GET(req: NextRequest) {
 
     const salesByParty = new Map<string, { billed: number; paid: number; due: number; count: number }>();
     for (const s of allSales) {
-      const key = (s.partyName || '').trim().toLowerCase();
+      const key = partyNameKey(s.partyName);
       const current = salesByParty.get(key) || { billed: 0, paid: 0, due: 0, count: 0 };
       const billed = Number(s.invoiceAmount) || 0;
       const paid = Number(s.paidAmount) || (s.paymentStatus === 'Paid' ? billed : 0);
@@ -61,7 +63,7 @@ export async function GET(req: NextRequest) {
     }
 
     const enhancedLedgers = ledgers.map((l) => {
-      const partyData = salesByParty.get(l.name.trim().toLowerCase()) || { billed: 0, paid: 0, due: 0, count: 0 };
+      const partyData = salesByParty.get(partyNameKey(l.name)) || { billed: 0, paid: 0, due: 0, count: 0 };
       const opBal = Number(l.openingBalance) || 0;
       const net = (l.openingBalanceType === 'Dr' ? opBal : -opBal) + partyData.billed - partyData.paid;
       const closingBalance = Math.abs(net);
@@ -102,33 +104,40 @@ export async function POST(req: NextRequest) {
       status = true,
     } = body;
 
-    if (!name || !name.trim()) {
+    if (typeof name !== 'string' || !name.trim()) {
       return NextResponse.json({ error: 'Ledger Name is required' }, { status: 400 });
     }
     if (!groupId) {
       return NextResponse.json({ error: 'Group is required' }, { status: 400 });
     }
 
-    const ledger = await prisma.ledger.create({
-      data: {
-        name: name.trim(),
-        groupId,
-        phone: phone?.trim() || null,
-        address: address?.trim() || null,
-        gstin: gstin?.trim() || null,
-        pan: pan?.trim() || null,
-        openingBalance: Number(openingBalance) || 0,
-        openingBalanceType,
-        closingBalance: Number(openingBalance) || 0,
-        closingBalanceType: openingBalanceType,
-        useInOtherCompanies: Boolean(useInOtherCompanies),
-        status: Boolean(status),
-      },
-      include: { group: true },
+    const ledger = await prisma.$transaction(async (db) => {
+      const created = await db.ledger.create({
+        data: {
+          name: name.trim(),
+          groupId,
+          phone: phone?.trim() || null,
+          address: address?.trim() || null,
+          gstin: gstin?.trim() || null,
+          pan: pan?.trim() || null,
+          openingBalance: Number(openingBalance) || 0,
+          openingBalanceType,
+          closingBalance: Number(openingBalance) || 0,
+          closingBalanceType: openingBalanceType,
+          useInOtherCompanies: Boolean(useInOtherCompanies),
+          status: Boolean(status),
+        },
+        include: { group: true },
+      });
+      await assertUniqueLedgerName(db, created);
+      return created;
     });
 
     return NextResponse.json(ledger, { status: 201 });
   } catch (error: any) {
+    if (error instanceof DuplicateLedgerNameError || error.code === 'P2002') {
+      return NextResponse.json({ error: 'A ledger with this name already exists' }, { status: 409 });
+    }
     return NextResponse.json({ error: error.message }, { status: 500 });
   }
 }

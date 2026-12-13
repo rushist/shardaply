@@ -1,7 +1,7 @@
 'use client';
 
-import React, { useState, useEffect, useRef } from 'react';
-import { useRouter } from 'next/navigation';
+import React, { Suspense, useState, useEffect, useRef } from 'react';
+import { useRouter, useSearchParams } from 'next/navigation';
 import Link from 'next/link';
 import {
   Plus,
@@ -42,8 +42,11 @@ import CatalogItemInput from '@/components/CatalogItemInput';
 import { toggleHighContrast, useHighContrast } from '@/components/HighContrast';
 import { MobileItemActions, MobileItemSummary, useMobileItemRow } from '@/components/MobileItemRow';
 import { InvoicePaper, InvoicePaperSelector } from '@/components/InvoicePaper';
-import type { InvoicePaperSize } from '@/lib/invoicePaper';
+import { invoiceClock, type InvoicePaperSize } from '@/lib/invoicePaper';
 import { getSalePayments, parseSalePayment, paymentModes, todayPaymentDate, toPaise, type SalePayment } from '@/lib/salePayments';
+import { getInvoiceCharges } from '@/lib/invoiceCharges';
+import { formatPartyName, partyNameKey } from '@/lib/partyName';
+import { readSalesDraft, removeSalesDraft, salesDraftKey } from '@/lib/salesDraft';
 
 // Get today's date formatted as DD-MM-YYYY in Indian Standard Time (IST)
 const getTodayIstDate = (): string => {
@@ -337,6 +340,20 @@ function getSavedGstRate(invoice: { taxableValue: number; cgst: number; sgst: nu
 }
 
 export default function CreateSalePage() {
+  return (
+    <Suspense fallback={<p className="p-6 text-sm text-zinc-700">Loading invoice…</p>}>
+      <SalesEditorRoute />
+    </Suspense>
+  );
+}
+
+function SalesEditorRoute() {
+  const params = useSearchParams();
+  const key = salesDraftKey({ editingInvoiceId: params.get('edit') || params.get('id'), fromChallanNumber: params.get('fromChallan'), fromEstimate: params.get('fromEstimate') });
+  return <SalesEditor key={key} />;
+}
+
+function SalesEditor() {
   const router = useRouter();
 
   // Dynamic reference lists from database
@@ -361,6 +378,8 @@ export default function CreateSalePage() {
 
   // Party Details
   const [selectedPartyId, setSelectedPartyId] = useState('');
+  const [unlistedPartyName, setUnlistedPartyName] = useState('');
+  const invoicePartyName = parties.find((party) => party.id === selectedPartyId)?.name || unlistedPartyName || 'Counter Sales';
   const [gstin, setGstin] = useState('');
   const [billingAddress, setBillingAddress] = useState('');
   const [shippingAddress, setShippingAddress] = useState('');
@@ -464,7 +483,9 @@ export default function CreateSalePage() {
   const [showChallanPreview, setShowChallanPreview] = useState(false);
   const [autoGenerateChallan, setAutoGenerateChallan] = useState(true);
   const [fromChallanNumber, setFromChallanNumber] = useState<string | null>(null);
-  const restoredChallanDraft = useRef<string | null>(null);
+  const estimateSource = useRef<string | null>(null);
+  const restoredDraft = useRef<{ key: string; snapshot: string } | null>(null);
+  const writtenDraft = useRef<{ key: string; snapshot: string } | null>(null);
   const [unbilledChallans, setUnbilledChallans] = useState<any[]>([]);
   const [showChallanImportModal, setShowChallanImportModal] = useState(false);
   const [challanImportSearch, setChallanImportSearch] = useState('');
@@ -609,7 +630,7 @@ export default function CreateSalePage() {
       .slice(0, 8)
       .join('\n');
 
-    const customerName = parties.find((p) => p.id === selectedPartyId)?.name || 'Counter Sales';
+    const customerName = invoicePartyName;
     let msg = `*TAX INVOICE — SHRI SHARDA TRADERS*\n`;
     msg += `━━━━━━━━━━━━━━━━━━━━━\n`;
     msg += `*Invoice No:* #${invoiceNumber}\n`;
@@ -806,65 +827,100 @@ export default function CreateSalePage() {
     showNotification('Redid action (Ctrl+Shift+Z)');
   };
 
+  const getDraftData = () => ({
+    invoiceNumber,
+    editingInvoiceId,
+    editingInvoiceVersion,
+    saleRequestId,
+    fromChallanNumber,
+    fromEstimate: estimateSource.current,
+    invoiceDate,
+    creditPeriod,
+    poNumber,
+    poDate,
+    partyPhone,
+    selectedPartyId,
+    unlistedPartyName,
+    gstin,
+    billingAddress,
+    shippingAddress,
+    invoiceMode,
+    globalLedger,
+    globalDiscountType,
+    globalDiscountValue,
+    globalGstRate,
+    saleConfig,
+    lineItems,
+    uploadedFile,
+    selectedBank,
+    termsText,
+    notesText,
+    additionalCharges,
+    addLessCharges,
+    roundOff,
+    paymentStatus,
+    paymentMode,
+    paidAmount,
+    paymentDate,
+    additionalPayments,
+    upiId,
+    transactionId,
+    autoSyncTime,
+    invoiceTimestamp,
+    autoGenerateChallan,
+    includeBankDetails,
+    savedAt: new Date().toISOString(),
+  });
+
   const saveCurrentDraft = () => {
     try {
-      const draftData = {
-        invoiceNumber,
-        editingInvoiceId,
-        editingInvoiceVersion,
-        saleRequestId,
-        fromChallanNumber,
-        invoiceDate,
-        creditPeriod,
-        poNumber,
-        poDate,
-        partyPhone,
-        selectedPartyId,
-        gstin,
-        billingAddress,
-        shippingAddress,
-        invoiceMode,
-        globalLedger,
-        globalDiscountType,
-        globalDiscountValue,
-        globalGstRate,
-        saleConfig,
-        lineItems,
-        uploadedFile,
-        selectedBank,
-        termsText,
-        notesText,
-        additionalCharges,
-        addLessCharges,
-        roundOff,
-        paymentStatus,
-        paymentMode,
-        paidAmount,
-        paymentDate,
-        additionalPayments,
-        upiId,
-        transactionId,
-        autoSyncTime,
-        invoiceTimestamp,
-        savedAt: new Date().toISOString(),
-      };
-      localStorage.setItem('sales_draft_invoice', JSON.stringify(draftData));
-      return true;
+      const draft = getDraftData();
+      const key = salesDraftKey(draft);
+      const snapshot = JSON.stringify(draft);
+      localStorage.setItem(key, snapshot);
+      writtenDraft.current = { key, snapshot };
+      return writtenDraft.current;
     } catch (e) {
       console.error('Failed to save draft', e);
-      return false;
+      return null;
     }
   };
 
+  const clearCurrentDraft = () => {
+    try {
+      for (const entry of [restoredDraft.current, writtenDraft.current]) {
+        if (entry) removeSalesDraft(localStorage, entry.key, entry.snapshot);
+      }
+    } catch (error) {
+      console.error('Could not clear the sale draft', error);
+    }
+    restoredDraft.current = null;
+    writtenDraft.current = null;
+    setRestoredDraftTime(null);
+  };
+
+  const itemCreateUrl = (resume: boolean) => {
+    const params = new URLSearchParams();
+    if (editingInvoiceId) params.set('edit', editingInvoiceId);
+    else if (fromChallanNumber) params.set('fromChallan', fromChallanNumber);
+    else if (estimateSource.current) params.set('fromEstimate', estimateSource.current);
+    if (!resume) params.set('skipDraft', '1');
+    const returnUrl = `/company/sales/create${params.size ? `?${params}` : ''}`;
+    return `/company/item-master/create?returnUrl=${encodeURIComponent(returnUrl)}`;
+  };
+
   const handleSaveDraftAndRedirect = () => {
-    saveCurrentDraft();
+    if (!saveCurrentDraft()) {
+      showNotification('Could not save the draft on this device.');
+      return;
+    }
     setShowDraftPromptModal(false);
-    router.push('/company/item-master/create?returnUrl=/company/sales/create');
+    router.push(itemCreateUrl(true));
   };
 
   const handleProceedWithoutDraft = () => {
     setShowDraftPromptModal(false);
-    router.push('/company/item-master/create?returnUrl=/company/sales/create');
+    router.push(itemCreateUrl(false));
   };
 
   // AUTO SYNC TIME: Live ticks every second in Indian Standard Time (IST)
@@ -877,66 +933,58 @@ export default function CreateSalePage() {
     return () => clearInterval(timer);
   }, [autoSyncTime]);
 
-  // Restore draft if saved in localStorage
-  useEffect(() => {
-    try {
-      const saved = localStorage.getItem('sales_draft_invoice');
-      if (saved) {
-        const d = JSON.parse(saved);
-        if (d) {
-          if (d.invoiceNumber) setInvoiceNumber(d.invoiceNumber);
-          if (d.editingInvoiceId) setEditingInvoiceId(d.editingInvoiceId);
-          if (d.editingInvoiceVersion) setEditingInvoiceVersion(d.editingInvoiceVersion);
-          if (typeof d.saleRequestId === 'string' && /^sale-[a-zA-Z0-9-]{8,100}$/.test(d.saleRequestId)) setSaleRequestId(d.saleRequestId);
-          const params = new URLSearchParams(window.location.search);
-          if (!params.has('edit') && !params.has('id') && typeof d.fromChallanNumber === 'string' && d.lineItems?.length) {
-            setFromChallanNumber(d.fromChallanNumber);
-            restoredChallanDraft.current = d.fromChallanNumber;
-          }
-          if (d.invoiceDate) setInvoiceDate(d.invoiceDate);
-          if (d.creditPeriod) setCreditPeriod(d.creditPeriod);
-          if (d.poNumber) setPoNumber(d.poNumber);
-          if (d.poDate) setPoDate(d.poDate);
-          if (d.partyPhone) setPartyPhone(d.partyPhone);
-          if (d.selectedPartyId) setSelectedPartyId(d.selectedPartyId);
-          if (d.gstin) setGstin(d.gstin);
-          if (d.billingAddress) setBillingAddress(d.billingAddress);
-          if (d.shippingAddress) setShippingAddress(d.shippingAddress);
-          if (d.invoiceMode) setInvoiceMode(d.invoiceMode);
-          if (d.globalLedger) setGlobalLedger(d.globalLedger);
-          if (d.globalDiscountType) setGlobalDiscountType(d.globalDiscountType);
-          if (d.globalDiscountValue) setGlobalDiscountValue(d.globalDiscountValue);
-          if (typeof d.globalGstRate === 'number') setGlobalGstRate(d.globalGstRate);
-          if (d.saleConfig) setSaleConfig(d.saleConfig);
-          if (Array.isArray(d.lineItems) && d.lineItems.length > 0) setLineItems(d.lineItems.map((line: LineItem) => reconcileCountUnitQuantity(line)));
-          if (d.uploadedFile) setUploadedFile(d.uploadedFile);
-          if (d.selectedBank) setSelectedBank(d.selectedBank);
-          if (d.termsText) setTermsText(d.termsText);
-          if (d.notesText) setNotesText(d.notesText);
-          if (d.additionalCharges) setAdditionalCharges(d.additionalCharges);
-          if (d.addLessCharges) setAddLessCharges(d.addLessCharges);
-          if (d.roundOff !== undefined) setRoundOff(d.roundOff);
-          if (d.paymentStatus) setPaymentStatus(d.paymentStatus);
-          if (d.paymentMode) setPaymentMode(d.paymentMode);
-          if (d.paidAmount !== undefined) setPaidAmount(d.paidAmount);
-          if (d.paymentDate) setPaymentDate(d.paymentDate);
-          if (Array.isArray(d.additionalPayments)) setAdditionalPayments(d.additionalPayments);
-          if (d.upiId) setUpiId(d.upiId);
-          if (d.transactionId) setTransactionId(d.transactionId);
-          if (d.autoSyncTime !== undefined) setAutoSyncTime(d.autoSyncTime);
-          if (d.invoiceTimestamp) setInvoiceTimestamp(d.invoiceTimestamp);
-          if (d.savedAt) {
-            const timeStr = new Date(d.savedAt).toLocaleTimeString([], {
-              hour: '2-digit',
-              minute: '2-digit',
-            });
-            setRestoredDraftTime(timeStr);
-          } else {
-            setRestoredDraftTime('Recently');
-          }
-        }
-      }
+  const restoreDraft = (d: ReturnType<typeof getDraftData>) => {
+    if (typeof d.saleRequestId === 'string' && /^sale-[a-zA-Z0-9-]{8,100}$/.test(d.saleRequestId)) setSaleRequestId(d.saleRequestId);
+    if (d.invoiceDate && !d.fromChallanNumber) setInvoiceDate(d.invoiceDate);
+    if (d.creditPeriod !== undefined) setCreditPeriod(d.creditPeriod);
+    if (d.poNumber !== undefined) setPoNumber(d.poNumber);
+    if (d.poDate !== undefined) setPoDate(d.poDate);
+    if (d.partyPhone !== undefined) setPartyPhone(d.partyPhone);
+    if (d.selectedPartyId !== undefined && (!d.fromChallanNumber || d.selectedPartyId || d.unlistedPartyName !== undefined)) {
+      setSelectedPartyId(d.selectedPartyId);
+    }
+    if (d.unlistedPartyName !== undefined) setUnlistedPartyName(d.unlistedPartyName);
+    if (d.gstin !== undefined) setGstin(d.gstin);
+    if (d.billingAddress !== undefined) setBillingAddress(d.billingAddress);
+    if (d.shippingAddress !== undefined) setShippingAddress(d.shippingAddress);
+    if (d.invoiceMode) setInvoiceMode(d.invoiceMode);
+    if (d.globalLedger) setGlobalLedger(d.globalLedger);
+    if (d.globalDiscountType) setGlobalDiscountType(d.globalDiscountType);
+    if (d.globalDiscountValue) setGlobalDiscountValue(d.globalDiscountValue);
+    if (typeof d.globalGstRate === 'number') setGlobalGstRate(d.globalGstRate);
+    if (d.saleConfig) setSaleConfig(d.saleConfig);
+    if (Array.isArray(d.lineItems) && d.lineItems.length > 0) setLineItems(d.lineItems.map((line: LineItem) => reconcileCountUnitQuantity(line)));
+    if (d.uploadedFile) setUploadedFile(d.uploadedFile);
+    if (d.selectedBank) setSelectedBank(d.selectedBank);
+    if (d.termsText !== undefined) setTermsText(d.termsText);
+    if (d.notesText !== undefined) setNotesText(d.notesText);
+    if (d.additionalCharges) setAdditionalCharges(d.additionalCharges);
+    if (d.addLessCharges) setAddLessCharges(d.addLessCharges);
+    if (d.roundOff !== undefined) setRoundOff(d.roundOff);
+    if (d.paymentStatus) setPaymentStatus(d.paymentStatus);
+    if (d.paymentMode) setPaymentMode(d.paymentMode);
+    if (d.paidAmount !== undefined) setPaidAmount(d.paidAmount);
+    if (d.paymentDate) setPaymentDate(d.paymentDate);
+    if (Array.isArray(d.additionalPayments)) setAdditionalPayments(d.additionalPayments);
+    if (d.upiId !== undefined) setUpiId(d.upiId);
+    if (d.transactionId !== undefined) setTransactionId(d.transactionId);
+    if (d.autoSyncTime !== undefined) setAutoSyncTime(d.autoSyncTime);
+    if (d.invoiceTimestamp) setInvoiceTimestamp(d.invoiceTimestamp);
+    if (d.autoGenerateChallan !== undefined) setAutoGenerateChallan(d.autoGenerateChallan);
+    if (d.includeBankDetails !== undefined) setIncludeBankDetails(d.includeBankDetails);
+    if (d.savedAt) {
+      const timeStr = new Date(d.savedAt).toLocaleTimeString([], {
+        hour: '2-digit',
+        minute: '2-digit',
+      });
+      setRestoredDraftTime(timeStr);
+    } else {
+      setRestoredDraftTime('Recently');
+    }
+  };
 
+  const restoreDecimalSettings = () => {
+    try {
       const savedDec = localStorage.getItem('sale_decimal_config');
       if (savedDec) {
         const dec = JSON.parse(savedDec);
@@ -947,9 +995,21 @@ export default function CreateSalePage() {
         }));
       }
     } catch (e) {
-      console.error('Error restoring draft', e);
+      console.error('Error restoring decimal settings', e);
     }
-  }, []);
+  };
+
+  const loadInvoiceParty = (name: string, pool: LedgerOption[]) => {
+    const key = partyNameKey(name);
+    const matched = pool.find((party) => partyNameKey(party.name) === key);
+    const counter = key === partyNameKey('Counter Sales');
+    setSelectedPartyId(matched?.id || (counter ? 'counter' : ''));
+    setUnlistedPartyName(!matched && !counter ? name || '' : '');
+    setPartyPhone(matched?.phone || '');
+    setGstin(matched?.gstin || '');
+    setBillingAddress(matched?.address || (counter ? 'Counter / Walk-in' : ''));
+    setShippingAddress('');
+  };
 
   const importChallanIntoInvoice = (
     challan: any,
@@ -957,28 +1017,15 @@ export default function CreateSalePage() {
     partiesPool: LedgerOption[] = parties
   ) => {
     if (!challan) return;
+    estimateSource.current = null;
     setFromChallanNumber(challan.challanNumber);
     setInvoiceNumber(challan.challanNumber);
+    if (challan.challanDate) setInvoiceDate(challan.challanDate);
     setEditingInvoiceId(null);
     setEditingInvoiceVersion(null);
     setSaleRequestId(newSaleRequestId());
 
-    // Match party
-    if (challan.partyName) {
-      const matched = partiesPool.find(
-        (p) => p.name.toLowerCase() === challan.partyName.toLowerCase()
-      );
-      if (matched) {
-        setSelectedPartyId(matched.id);
-        setGstin(matched.gstin || '');
-        setBillingAddress(matched.address || challan.partyName);
-      } else if (challan.partyName.toLowerCase().includes('counter')) {
-        setSelectedPartyId('counter');
-        setBillingAddress('Counter / Walk-in');
-      } else {
-        setBillingAddress(challan.partyName);
-      }
-    }
+    loadInvoiceParty(challan.partyName, partiesPool);
 
     // Parse itemsJson
     let parsed: any = null;
@@ -1116,29 +1163,39 @@ export default function CreateSalePage() {
   };
 
   useEffect(() => {
+    const controller = new AbortController();
+    const { signal } = controller;
     async function loadData() {
       const searchParams = new URLSearchParams(window.location.search);
-      let editParam = searchParams.get('edit') || searchParams.get('id');
-      if (!editParam && !searchParams.has('fromChallan')) {
-        try {
-          editParam = JSON.parse(localStorage.getItem('sales_draft_invoice') || '{}').editingInvoiceId || null;
-        } catch {}
-      }
+      const editParam = searchParams.get('edit') || searchParams.get('id');
+      const fromChallanParam = editParam ? null : searchParams.get('fromChallan');
+      const fromEstimateParam = editParam || fromChallanParam ? null : searchParams.get('fromEstimate');
+      estimateSource.current = fromEstimateParam;
       try {
         const [ledgersRes, itemsRes, salesRes, dcRes, numberRes] = await Promise.all([
-          fetch('/api/ledgers'),
-          fetch('/api/items'),
-          fetch('/api/sales'),
-          fetch('/api/delivery-challans?billingStatus=Unbilled'),
-          fetch('/api/document-number'),
+          fetch('/api/ledgers', { signal }),
+          fetch('/api/items', { signal }),
+          fetch('/api/sales', { signal }),
+          fetch('/api/delivery-challans?billingStatus=Unbilled', { signal }),
+          fetch('/api/document-number', { signal }),
         ]);
 
         const ledgersData = await ledgersRes.json();
         const itemsData = await itemsRes.json();
         const salesData = await salesRes.json();
-        if (editParam && (!salesRes.ok || !Array.isArray(salesData))) {
-          setInvoiceLoadError('Could not load the invoice. Reload the page to try again.');
-          return;
+        if (!salesRes.ok || !Array.isArray(salesData)) throw new Error('Could not load sales. Reload the page to try again.');
+        const targetSale = editParam ? salesData.find((sale) => sale.invoiceNumber === editParam || sale.id === editParam) : null;
+        let savedDraft: ReturnType<typeof readSalesDraft<ReturnType<typeof getDraftData>>> = null;
+        if (!searchParams.has('skipDraft')) {
+          try {
+            savedDraft = readSalesDraft(localStorage, {
+              editingInvoiceId: targetSale?.id,
+              fromChallanNumber: fromChallanParam,
+              fromEstimate: fromEstimateParam,
+            }, salesData);
+          } catch {
+            // Browser storage can be disabled even when the sales API is available.
+          }
         }
         let unbilledData: any[] = [];
         if (dcRes.ok) {
@@ -1159,41 +1216,12 @@ export default function CreateSalePage() {
 
         if (Array.isArray(itemsData)) {
           setItems(itemsData);
-          if (!editParam) {
-            setLineItems(previous => previous.map(line => reconcileCountUnitDraftLine(reconcilePrimaryOnlyDraftLine(line, itemsData.find((item: ItemOption) => item.id === line.itemId)), saleConfig.qtyDecimalPlaces ?? 2, saleConfig.rateDecimalPlaces ?? 2)));
-          }
-
-          // If returned with newItemId from item-master/create, select that item automatically
-          if (typeof window !== 'undefined') {
-            const params = new URLSearchParams(window.location.search);
-            const newItemId = params.get('newItemId');
-            if (newItemId) {
-              setTimeout(() => {
-                setLineItems((prev) => {
-                  const emptyIdx = prev.findIndex((l) => !l.itemId);
-                  const targetIdx = emptyIdx >= 0 ? emptyIdx : prev.length;
-                  const targetList =
-                    emptyIdx >= 0
-                      ? [...prev]
-                      : [...prev, createEmptyLineItem(globalLedger || 'Sale')];
-                  setTimeout(() => {
-                    handleItemSelect(targetIdx, newItemId);
-                  }, 50);
-                  return targetList;
-                });
-                window.history.replaceState({}, '', '/company/sales/create');
-              }, 120);
-            }
-          }
         }
 
         if (Array.isArray(salesData)) {
           setSalesList(salesData);
 
           if (editParam) {
-            const targetSale = salesData.find(
-              (s: any) => s.invoiceNumber === editParam || s.id === editParam
-            );
             if (!targetSale) {
               setInvoiceLoadError('Invoice not found. Open it again from Sales.');
               return;
@@ -1215,17 +1243,7 @@ export default function CreateSalePage() {
             if (targetSale.transactionId) setTransactionId(targetSale.transactionId);
             if (targetSale.invoiceTime) setInvoiceTimestamp(targetSale.invoiceTime);
 
-            // Match party from ledgersData
-            if (Array.isArray(ledgersData)) {
-              const matchedParty = ledgersData.find((p: any) => p.name === targetSale.partyName);
-              if (matchedParty) {
-                setSelectedPartyId(matchedParty.id);
-                setGstin(matchedParty.gstin || '');
-                setBillingAddress(matchedParty.address || '');
-              } else if (targetSale.partyName === 'Counter Sales') {
-                setSelectedPartyId('counter');
-              }
-            }
+            loadInvoiceParty(targetSale.partyName, Array.isArray(ledgersData) ? ledgersData : []);
 
             // Parse itemsJson
             if (targetSale.itemsJson) {
@@ -1249,26 +1267,20 @@ export default function CreateSalePage() {
           } else {
             if (!numberRes.ok) throw new Error('Could not load the next document number.');
             const numbering = await numberRes.json();
-            setInvoiceNumber(restoredChallanDraft.current || numbering.nextNumber);
+            setInvoiceNumber(numbering.nextNumber);
             setEditingInvoiceId(null);
             setEditingInvoiceVersion(null);
             // Keep the restored draft's request ID so refreshing after a lost save response cannot duplicate a bill.
           }
         }
 
-        // Check if loading directly from a Delivery Challan (?fromChallan=DC-XXXX)
-        const fromChallanParam =
-          typeof window !== 'undefined'
-            ? new URLSearchParams(window.location.search).get('fromChallan')
-            : null;
-
-        if (fromChallanParam && restoredChallanDraft.current !== fromChallanParam) {
+        if (fromChallanParam) {
           try {
             let targetChallan = Array.isArray(unbilledData)
               ? unbilledData.find((c: any) => c.challanNumber === fromChallanParam)
               : null;
             if (!targetChallan) {
-              const singleRes = await fetch(`/api/delivery-challans?challanNumber=${fromChallanParam}`);
+              const singleRes = await fetch(`/api/delivery-challans?challanNumber=${encodeURIComponent(fromChallanParam)}`, { signal });
               if (singleRes.ok) {
                 const singleData = await singleRes.json();
                 if (Array.isArray(singleData) && singleData.length > 0) {
@@ -1276,57 +1288,53 @@ export default function CreateSalePage() {
                 }
               }
             }
+            if (signal.aborted) return;
+            if (targetChallan?.billingStatus === 'Billed') {
+              router.replace(`/company/sales/create?edit=${encodeURIComponent(targetChallan.invoiceNumber || fromChallanParam)}`);
+              return;
+            }
             if (targetChallan) {
               importChallanIntoInvoice(
                 targetChallan,
                 Array.isArray(itemsData) ? itemsData : [],
                 Array.isArray(ledgersData) ? ledgersData : []
               );
-            }
+            } else throw new Error('The delivery challan could not be loaded.');
           } catch (dcErr) {
+            if (signal.aborted) return;
             console.error('Failed to auto-import delivery challan:', dcErr);
+            setInvoiceLoadError('The delivery challan could not be loaded. Reopen it from Delivery Challans.');
+            return;
           }
         }
 
-        // Check if loading directly from an Estimate/Quotation (?fromEstimate=true or docNo)
-        const fromEstimateParam =
-          typeof window !== 'undefined'
-            ? new URLSearchParams(window.location.search).get('fromEstimate')
-            : null;
-
-        if (fromEstimateParam) {
+        if (fromEstimateParam && !savedDraft) {
           try {
             let quoteData: any = null;
-            const stored = sessionStorage.getItem('convert_estimate_to_sale');
-            if (stored) {
-              quoteData = JSON.parse(stored);
-              sessionStorage.removeItem('convert_estimate_to_sale');
+            let pending = null;
+            try {
+              const stored = sessionStorage.getItem('convert_estimate_to_sale');
+              pending = stored ? JSON.parse(stored) : null;
+            } catch {
+              // A saved estimate can also be loaded directly by its document number.
+            }
+            if (pending && (fromEstimateParam === 'true' || (pending.fromEstimateDocNo || pending.estimateNumber) === fromEstimateParam)) {
+              quoteData = pending;
             } else if (fromEstimateParam !== 'true') {
-              const qRes = await fetch(`/api/estimates?docNo=${fromEstimateParam}`);
+              const qRes = await fetch(`/api/estimates?docNo=${encodeURIComponent(fromEstimateParam)}`, { signal });
               if (qRes.ok) {
                 const fetched = await qRes.json();
                 if (Array.isArray(fetched) && fetched.length > 0) {
                   quoteData = fetched[0];
-                } else if (fetched && fetched.docNo) {
+                } else if (fetched?.documentNumber) {
                   quoteData = fetched;
                 }
               }
             }
 
             if (quoteData) {
-              // Populate party
-              if (quoteData.partyName) {
-                if (Array.isArray(ledgersData)) {
-                  const matchedParty = ledgersData.find(
-                    (p: any) => p.name?.trim().toLowerCase() === quoteData.partyName.trim().toLowerCase()
-                  );
-                  if (matchedParty) {
-                    setSelectedPartyId(matchedParty.id);
-                    if (matchedParty.gstin) setGstin(matchedParty.gstin);
-                    if (matchedParty.address) setBillingAddress(matchedParty.address);
-                  }
-                }
-              }
+              if (quoteData.documentDate) setInvoiceDate(quoteData.documentDate);
+              loadInvoiceParty(quoteData.partyName, Array.isArray(ledgersData) ? ledgersData : []);
               if (quoteData.billingAddress) setBillingAddress(quoteData.billingAddress);
               if (quoteData.shippingAddress) setShippingAddress(quoteData.shippingAddress);
               if (quoteData.termsConditions) setTermsText(quoteData.termsConditions);
@@ -1381,20 +1389,40 @@ export default function CreateSalePage() {
                 });
                 setLineItems(mapped.map((line: LineItem) => reconcileCountUnitQuantity(line)));
               }
-            }
+            } else throw new Error('The estimate could not be loaded.');
           } catch (estErr) {
+            if (signal.aborted) return;
             console.error('Failed to auto-import estimate:', estErr);
+            setInvoiceLoadError('The estimate could not be loaded. Reopen it from Estimate/Quotation.');
+            return;
           }
         }
 
+        if (signal.aborted) return;
+        if (savedDraft) {
+          restoredDraft.current = savedDraft;
+          restoreDraft(savedDraft.draft);
+          if (!editParam && Array.isArray(itemsData)) {
+            const decimals = savedDraft.draft.saleConfig || saleConfig;
+            setLineItems(previous => previous.map(line => reconcileCountUnitDraftLine(reconcilePrimaryOnlyDraftLine(line, itemsData.find((item: ItemOption) => item.id === line.itemId)), decimals.qtyDecimalPlaces ?? 2, decimals.rateDecimalPlaces ?? 2)));
+          }
+        }
+        restoreDecimalSettings();
+        if (searchParams.has('skipDraft')) {
+          const url = new URL(window.location.href);
+          url.searchParams.delete('skipDraft');
+          window.history.replaceState({}, '', url);
+        }
       } catch (err) {
+        if (signal.aborted) return;
         console.error(err);
-        if (editParam) setInvoiceLoadError('Could not load the invoice. Reload the page to try again.');
+        setInvoiceLoadError('Could not load the invoice. Reload the page to try again.');
       } finally {
-        setLoading(false);
+        if (!signal.aborted) setLoading(false);
       }
     }
     loadData();
+    return () => controller.abort();
   }, []);
 
   const handleOpenBillPreview = () => {
@@ -1415,6 +1443,7 @@ export default function CreateSalePage() {
 
   const handleSelectParty = (partyId: string) => {
     setSelectedPartyId(partyId);
+    setUnlistedPartyName('');
     const found = parties.find((p) => p.id === partyId);
     if (found) {
       setGstin(found.gstin || '');
@@ -1501,6 +1530,7 @@ export default function CreateSalePage() {
       const primaryPrice = Number(item.primaryUomPrice) || 0;
       const rawPrice = primaryPrice || Number(item.mrp) || 0;
       const gst = globalGstRate !== undefined ? globalGstRate : (item.isGstApplicable ? Number(item.gstRate || 0) : 0);
+      updated[index] ??= createEmptyLineItem(globalLedger || 'Sale');
       const qty = updated[index].quantity > 0 ? updated[index].quantity : 1;
 
       if (secShort) {
@@ -2015,6 +2045,30 @@ export default function CreateSalePage() {
     isEditingSessionRef.current = false;
   };
 
+  const focusNumericField = (event: React.FocusEvent<HTMLInputElement>, row: number, field: 'quantity' | 'unitPrice' | 'ratePerSqft') => {
+    handleFieldFocus(row);
+    if (!window.matchMedia('(pointer: coarse)').matches && window.innerWidth >= 768) return;
+
+    const input = event.currentTarget;
+    if (/^0+(?:\.0+)?$/.test(input.value)) {
+      updateLineField(row, field === 'unitPrice' ? getSalesUnitPriceField(lineItems[row]) : field, '');
+    } else {
+      input.select();
+    }
+  };
+
+  useEffect(() => {
+    if (loading || invoiceLoadError) return;
+    const url = new URL(window.location.href);
+    const newItemId = url.searchParams.get('newItemId');
+    if (!newItemId || !items.some(({ id }) => id === newItemId)) return;
+
+    const emptyRow = lineItems.findIndex((line) => !line.itemId && !line.itemName.trim());
+    handleItemSelect(emptyRow === -1 ? lineItems.length : emptyRow, newItemId);
+    url.searchParams.delete('newItemId');
+    window.history.replaceState({}, '', url);
+  });
+
   const handleCellKeyDown = (
     e: React.KeyboardEvent<HTMLElement>,
     rowIdx: number,
@@ -2240,8 +2294,9 @@ export default function CreateSalePage() {
         setShowAddLedgerModal(true);
       } else if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'd') {
         e.preventDefault();
-        saveCurrentDraft();
-        showNotification('Sale draft saved successfully! (Ctrl+D)');
+        if (!loading && !saving && !invoiceLoadError) {
+          showNotification(saveCurrentDraft() ? 'Sale draft saved successfully! (Ctrl+D)' : 'Could not save the draft on this device.');
+        }
       }
     };
 
@@ -2366,6 +2421,7 @@ export default function CreateSalePage() {
     (acc, c) => acc + (Number(c.amount) || 0),
     0
   );
+  const printableCharges = getInvoiceCharges(additionalCharges);
 
   const addLessAssessableTotal = addLessCharges
     .filter((c) => c.includeInAssessable)
@@ -2426,7 +2482,12 @@ export default function CreateSalePage() {
         }),
       });
       const created = await res.json();
+      if (!res.ok) {
+        showNotification(created.error || 'Could not add party.');
+        return;
+      }
       if (created && created.id) {
+        setUnlistedPartyName('');
         setParties((prev) => [...prev, created]);
         setAllLedgers((prev) => [...prev, created]);
         setSelectedPartyId(created.id);
@@ -2618,6 +2679,58 @@ export default function CreateSalePage() {
     }, 600);
   };
 
+  const resetNewInvoice = (nextNumber: string) => {
+    const currentUrl = new URL(window.location.href);
+    const switchingRoute = ['edit', 'id', 'fromChallan', 'fromEstimate'].some((name) => currentUrl.searchParams.has(name));
+    estimateSource.current = null;
+    setInvoiceNumber(nextNumber);
+    setEditingInvoiceId(null);
+    setEditingInvoiceVersion(null);
+    setSaleRequestId(newSaleRequestId());
+    window.history.replaceState({}, '', switchingRoute ? '/company/sales/create?skipDraft=1' : '/company/sales/create');
+    setInvoiceDate(getTodayIstDate());
+    setInvoiceTimestamp(getIstTimestamp());
+    setLineItems([createEmptyLineItem()]);
+    setFromChallanNumber(null);
+    setBillingAddress('');
+    setShippingAddress('');
+    setUnlistedPartyName('');
+    setPartyPhone('');
+    setCreditPeriod('');
+    setPoNumber('');
+    setPoDate('');
+    setSelectedBank('');
+    setTermsText('');
+    setNotesText('');
+    setUploadedFile('');
+    setQuantityInputs({});
+    setSelectedRows([]);
+    setSelectedPartyId('');
+    setGstin('');
+    setAdditionalCharges([{ ledgerId: '', type: 'flat', value: 0, amount: 0 }]);
+    setAddLessCharges([
+      {
+        ledgerId: '',
+        type: 'flat',
+        value: 0,
+        includeInAssessable: false,
+        affectGstr1: true,
+        amount: 0,
+      },
+    ]);
+    setRoundOff(0);
+    setGlobalGstRate(0);
+    setPaymentStatus('Unpaid');
+    setPaymentMode('UPI');
+    setPaidAmount(0);
+    setPaymentDate(todayPaymentDate());
+    setRecordedPayments([]);
+    setAdditionalPayments([]);
+    setAutoSyncTime(true);
+    setUpiId('');
+    setTransactionId('');
+  };
+
   // Handle Save
   const handleSave = async (andNew = false, andPrint = false) => {
     if (saving || loading || invoiceLoadError) return;
@@ -2636,8 +2749,7 @@ export default function CreateSalePage() {
       setErrorMsg('Invoice Date is required');
       return;
     }
-    const selectedParty = parties.find((p) => p.id === selectedPartyId);
-    const partyName = selectedParty ? selectedParty.name : 'Counter Sales';
+    const partyName = invoicePartyName;
     if (paymentStatus === 'Partially Paid' && recordedPayments.length === 0 &&
       (!parseSalePayment({ date: paymentDate, amount: basePaidAmount, mode: paymentMode }) ||
         basePaidAmount >= grandTotal)) {
@@ -2719,10 +2831,15 @@ export default function CreateSalePage() {
       }
 
       const savedInvoice = await res.json();
+      if (!savedInvoice.id || !savedInvoice.invoiceNumber || !savedInvoice.updatedAt) {
+        throw new Error('Could not confirm the save. Your draft is kept.');
+      }
+      clearCurrentDraft();
       setInvoiceNumber(savedInvoice.invoiceNumber);
       setEditingInvoiceId(savedInvoice.id);
       setEditingInvoiceVersion(savedInvoice.updatedAt);
       setFromChallanNumber(null);
+      estimateSource.current = null;
 
       // If party is selected and partyPhone is present, save phone and address permanently to party ledger
       if (selectedPartyId && selectedPartyId !== 'counter') {
@@ -2740,14 +2857,6 @@ export default function CreateSalePage() {
         }
       }
 
-      // Successfully saved sale -> clear persisted draft
-      try {
-        localStorage.removeItem('sales_draft_invoice');
-        setRestoredDraftTime(null);
-      } catch (e) {
-        console.error(e);
-      }
-
       if (andPrint) {
         if (savedInvoice.paymentsJson) {
           setRecordedPayments(getSalePayments(savedInvoice));
@@ -2762,42 +2871,7 @@ export default function CreateSalePage() {
 
       if (andNew) {
         const currentSavedNum = savedInvoice.invoiceNumber;
-        setInvoiceNumber(savedInvoice.nextNumber);
-        setEditingInvoiceId(null);
-        setEditingInvoiceVersion(null);
-        setSaleRequestId(newSaleRequestId());
-        window.history.replaceState({}, '', '/company/sales/create');
-        setInvoiceDate(getTodayIstDate());
-        setInvoiceTimestamp(getIstTimestamp());
-        setLineItems([createEmptyLineItem()]);
-        setFromChallanNumber(null);
-        setBillingAddress('');
-        setShippingAddress('');
-        setSelectedPartyId('');
-        setGstin('');
-        setAdditionalCharges([{ ledgerId: '', type: 'flat', value: 0, amount: 0 }]);
-        setAddLessCharges([
-          {
-            ledgerId: '',
-            type: 'flat',
-            value: 0,
-            includeInAssessable: false,
-            affectGstr1: true,
-            amount: 0,
-          },
-        ]);
-        setRoundOff(0);
-        setGlobalGstRate(0);
-        setPaymentStatus('Unpaid');
-        setPaymentMode('UPI');
-        setPaidAmount(0);
-        setPaymentDate(todayPaymentDate());
-        setRecordedPayments([]);
-        setAdditionalPayments([]);
-        setAutoSyncTime(true);
-        setUpiId('');
-        setTransactionId('');
-        setInvoiceTimestamp(getIstTimestamp());
+        resetNewInvoice(savedInvoice.nextNumber);
         setSalesList((prev) => [...prev.filter((sale) => sale.id !== savedInvoice.id), savedInvoice]);
         alert(
           `Sale invoice #${currentSavedNum}${autoGenerateChallan ? ` and Delivery Challan #${currentSavedNum}` : ''} saved successfully!`
@@ -2887,24 +2961,8 @@ export default function CreateSalePage() {
                       setErrorMsg(error instanceof Error ? error.message : 'Could not load the next document number.');
                       return;
                     }
-                    try {
-                      localStorage.removeItem('sales_draft_invoice');
-                    } catch (e) {
-                      console.error(e);
-                    }
-                    setInvoiceNumber(nextNumber);
-                    setEditingInvoiceId(null);
-                    setEditingInvoiceVersion(null);
-                    setSaleRequestId(newSaleRequestId());
-                    setFromChallanNumber(null);
-                    setRecordedPayments([]);
-                    setAdditionalPayments([]);
-                    window.history.replaceState({}, '', '/company/sales/create');
-                    setRestoredDraftTime(null);
-                    setLineItems([createEmptyLineItem(globalLedger || 'Sale')]);
-                    setSelectedPartyId('');
-                    setBillingAddress('');
-                    setGstin('');
+                    clearCurrentDraft();
+                    resetNewInvoice(nextNumber);
                   }}
                   className="px-2.5 py-1 text-[11px] font-semibold bg-white text-red-600 hover:bg-red-50 border border-red-300 rounded cursor-pointer transition-colors"
                 >
@@ -2986,47 +3044,11 @@ export default function CreateSalePage() {
                   <button
                     type="button"
                     onClick={() => {
-                      const target = salesList.find((s) => s.invoiceNumber === invoiceNumber);
-                      if (target) {
-                        setEditingInvoiceId(target.id);
-                        setEditingInvoiceVersion(target.updatedAt);
-                        setFromChallanNumber(null);
-                        setInvoiceDate(target.invoiceDate);
-                        setGlobalGstRate(getSavedGstRate(target));
-                        setAutoSyncTime(false);
-                        const payments = getSalePayments(target);
-                        setRecordedPayments(target.paymentsJson ? payments : []);
-                        setAdditionalPayments([]);
-                        setPaymentDate(payments[0]?.date || todayPaymentDate());
-                        if (target.paymentStatus) setPaymentStatus(target.paymentStatus === 'Partial' ? 'Partially Paid' : target.paymentStatus);
-                        if (target.paymentMode) setPaymentMode(target.paymentMode);
-                        setPaidAmount(target.paidAmount || 0);
-                        if (target.upiId) setUpiId(target.upiId);
-                        if (target.transactionId) setTransactionId(target.transactionId);
-                        if (target.invoiceTime) setInvoiceTimestamp(target.invoiceTime);
-                        const matchedParty = parties.find((p) => p.name === target.partyName);
-                        if (matchedParty) {
-                          setSelectedPartyId(matchedParty.id);
-                          setGstin(matchedParty.gstin || '');
-                          setBillingAddress(matchedParty.address || '');
-                        } else if (target.partyName === 'Counter Sales') {
-                          setSelectedPartyId('counter');
-                        }
-                        if (target.itemsJson) {
-                          try {
-                            const parsed = JSON.parse(target.itemsJson);
-                            if (Array.isArray(parsed.items) && parsed.items.length > 0) setLineItems(parsed.items.map((line: LineItem) => reconcileCountUnitQuantity(line)));
-                            if (parsed.billingAddress) setBillingAddress(parsed.billingAddress);
-                            if (parsed.shippingAddress) setShippingAddress(parsed.shippingAddress);
-                            if (parsed.additionalCharges) setAdditionalCharges(parsed.additionalCharges);
-                            if (parsed.addLessCharges) setAddLessCharges(parsed.addLessCharges);
-                            if (parsed.bank) setSelectedBank(parsed.bank);
-                            if (parsed.termsText) setTermsText(parsed.termsText);
-                            if (parsed.notesText) setNotesText(parsed.notesText);
-                            if (parsed.includeBankDetails !== undefined) setIncludeBankDetails(parsed.includeBankDetails);
-                          } catch {}
-                        }
-                      }
+                      const target = salesList.find((sale) => sale.invoiceNumber === invoiceNumber);
+                      if (!target) return;
+                      const url = `/company/sales/create?edit=${encodeURIComponent(target.id)}`;
+                      if (target.id === editingInvoiceId) window.location.assign(`${url}&skipDraft=1`);
+                      else router.push(url);
                     }}
                     className="text-[9.5px] font-bold text-amber-700 bg-amber-100 hover:bg-amber-200 px-1 rounded border border-amber-300 cursor-pointer"
                     title="Click to load this existing invoice's details to edit"
@@ -3053,6 +3075,7 @@ export default function CreateSalePage() {
                 <button
                   type="button"
                   onClick={() => setInvoiceDate(getTodayIstDate())}
+                  hidden={Boolean(fromChallanNumber || estimateSource.current)}
                   title="Set to today's date in IST"
                   className="text-[10px] text-[#4f158c] hover:underline font-semibold ml-1 cursor-pointer"
                 >
@@ -3063,6 +3086,7 @@ export default function CreateSalePage() {
                 type="text"
                 required
                 value={invoiceDate}
+                readOnly={Boolean(fromChallanNumber || estimateSource.current)}
                 onChange={(e) => setInvoiceDate(e.target.value)}
                 placeholder="DD-MM-YYYY"
                 className="w-full h-[40px] px-3 text-[13px] border border-[#6f6f6f] rounded-[6px] bg-white text-[#181c32] focus:outline-none focus:border-[#4f158c]"
@@ -3080,7 +3104,7 @@ export default function CreateSalePage() {
                   onChange={(e) => handleSelectParty(e.target.value)}
                   className="w-full h-[40px] px-3 text-[12.5px] border border-[#6f6f6f] rounded-l-[6px] bg-white text-[#181c32] focus:outline-none focus:border-[#4f158c] cursor-pointer"
                 >
-                  <option value="">Select Party</option>
+                  <option value="">{unlistedPartyName || 'Select Party'}</option>
                   <option value="counter">Counter Sales (Cash / Walk-in)</option>
                   {parties.map((p) => (
                     <option key={p.id} value={p.id}>
@@ -3219,6 +3243,7 @@ export default function CreateSalePage() {
                 </label>
                 <input
                   type="number"
+                  inputMode="numeric"
                   value={creditPeriod}
                   onChange={(e) => setCreditPeriod(e.target.value)}
                   placeholder="30"
@@ -3924,6 +3949,7 @@ export default function CreateSalePage() {
                                     }}
                                     onKeyDown={(e) => handleCellKeyDown(e, idx, 'length')}
                                     type="text"
+                                    inputMode="decimal"
                                     value={line.length || ''}
                                     onChange={(e) => updateLineField(idx, 'length', e.target.value)}
                                     title="Channel Size in inches (e.g. 16 or 10+6)"
@@ -3955,6 +3981,7 @@ export default function CreateSalePage() {
                                   }}
                                   onKeyDown={(e) => handleCellKeyDown(e, idx, 'length')}
                                   type="text"
+                                  inputMode="decimal"
                                   value={line.length || ''}
                                   onChange={(e) => updateLineField(idx, 'length', e.target.value)}
                                   title={isDoorItem ? 'Door Length in inches' : 'Length in feet'}
@@ -3984,6 +4011,7 @@ export default function CreateSalePage() {
                                   }}
                                   onKeyDown={(e) => handleCellKeyDown(e, idx, 'width')}
                                   type="text"
+                                  inputMode="decimal"
                                   value={line.width || ''}
                                   onChange={(e) => updateLineField(idx, 'width', e.target.value)}
                                   title={isDoorItem ? 'Door Width in inches' : 'Width in feet'}
@@ -4022,10 +4050,7 @@ export default function CreateSalePage() {
                           id={`sale-quantity-${line.id}`}
                           aria-label={`Quantity on line ${idx + 1}`}
                           title={weightLine ? 'KG or GMS. Dot entries use kilograms: 1 .. = 1.5 KG; each dot adds 250 g.' : `Quantity in ${quantityDisplay.uom}`}
-                          onFocus={(event) => {
-                            handleFieldFocus(idx);
-                            if (window.matchMedia('(width < 768px)').matches) event.currentTarget.select();
-                          }}
+                          onFocus={(event) => focusNumericField(event, idx, 'quantity')}
                           onBlur={(e) => {
                             handleFieldBlur();
                             handleMathInputCommit(idx, 'quantity', e.target.value);
@@ -4033,7 +4058,7 @@ export default function CreateSalePage() {
                           onKeyDown={(e) => handleCellKeyDown(e, idx, 'quantity')}
                           type="text"
                           inputMode="decimal"
-                          value={quantityInput}
+                          value={quantityInput === 0 ? '' : quantityInput}
                           onChange={(e) => updateLineField(idx, 'quantity', e.target.value)}
                           className={`min-w-0 w-full ${inputHeightClass} px-1 md:px-2 text-right font-semibold bg-white border rounded focus:outline-none ${
                             highContrastMode
@@ -4087,16 +4112,16 @@ export default function CreateSalePage() {
                               data-grid-cell="true"
                               data-grid-row={idx}
                               data-grid-col="ratePerSqft"
-                              onFocus={() => handleFieldFocus(idx)}
+                              onFocus={(event) => focusNumericField(event, idx, 'ratePerSqft')}
                               onBlur={(e) => {
                                 handleFieldBlur();
                                 handleMathInputCommit(idx, 'ratePerSqft', e.target.value);
                               }}
                               onKeyDown={(e) => handleCellKeyDown(e, idx, 'ratePerSqft')}
                               type="text"
+                              inputMode="decimal"
                               value={line.ratePerSqft || ''}
                               onChange={(e) => updateLineField(idx, 'ratePerSqft', e.target.value)}
-                              placeholder="0.00"
                               className={`w-full h-full px-2 text-right font-bold text-[#4f158c] bg-white focus:outline-none ${
                                 highContrastMode ? 'text-black' : ''
                               }`}
@@ -4120,14 +4145,15 @@ export default function CreateSalePage() {
                             data-grid-col="unitPrice"
                             aria-label={`Unit price on line ${idx + 1}`}
                             title={priceUnitSuffix ? `Price per ${priceUnitSuffix}` : undefined}
-                            onFocus={() => handleFieldFocus(idx)}
+                            onFocus={(event) => focusNumericField(event, idx, 'unitPrice')}
                             onBlur={(e) => {
                               handleFieldBlur();
                               handleMathInputCommit(idx, 'unitPrice', e.target.value);
                             }}
                             onKeyDown={(e) => handleCellKeyDown(e, idx, 'unitPrice')}
                             type="text"
-                            value={priceDisplay}
+                            inputMode="decimal"
+                            value={priceDisplay === 0 ? '' : priceDisplay}
                             onChange={(e) => updateLineField(idx, getSalesUnitPriceField(line), e.target.value)}
                             className={`min-w-0 w-full ${inputHeightClass} px-2 text-right font-semibold bg-white border rounded focus:outline-none ${
                               highContrastMode
@@ -4177,6 +4203,7 @@ export default function CreateSalePage() {
                               }}
                               onKeyDown={(e) => handleCellKeyDown(e, idx, 'discountValue')}
                               type="text"
+                              inputMode="decimal"
                               value={line.discountValue}
                               onChange={(e) =>
                                 updateLineField(idx, 'discountValue', e.target.value)
@@ -4890,9 +4917,9 @@ export default function CreateSalePage() {
           <div className="grid grid-cols-4 sm:flex items-center gap-1.5 sm:gap-3 w-full sm:w-auto">
             <button
               type="button"
+              disabled={saving}
               onClick={() => {
-                saveCurrentDraft();
-                alert('Sale draft saved successfully! You can resume editing anytime.');
+                showNotification(saveCurrentDraft() ? 'Sale draft saved successfully.' : 'Could not save the draft on this device.');
               }}
               title="Save draft of current sale (Shortcut Key: Ctrl + D)"
               className="flex-1 sm:flex-initial px-2.5 sm:px-4 py-1.5 sm:py-2 border border-[#4f158c] text-[#4f158c] hover:bg-[#f6f3f9] font-semibold text-[11px] sm:text-[12.5px] rounded-[6px] transition-colors flex items-center justify-center gap-1 cursor-pointer whitespace-nowrap"
@@ -4956,7 +4983,7 @@ export default function CreateSalePage() {
                 <input
                   type="text"
                   value={newPartyName}
-                  onChange={(e) => setNewPartyName(e.target.value)}
+                  onChange={(e) => setNewPartyName(formatPartyName(e.target.value))}
                   placeholder="e.g. Apex Hardware & Timber"
                   className="w-full px-3 py-2 text-xs border border-[#6f6f6f] rounded-[6px] focus:outline-none focus:border-[#4f158c]"
                   autoFocus
@@ -5048,7 +5075,7 @@ export default function CreateSalePage() {
                 <input
                   type="text"
                   value={editPartyName}
-                  onChange={(e) => setEditPartyName(e.target.value)}
+                  onChange={(e) => setEditPartyName(formatPartyName(e.target.value))}
                   placeholder="Party Name"
                   className="w-full px-3 py-2 text-xs border border-[#6f6f6f] rounded-[6px] focus:outline-none focus:border-[#4f158c]"
                   autoFocus
@@ -5149,7 +5176,7 @@ export default function CreateSalePage() {
                 <div className="flex justify-between">
                   <span className="text-zinc-500">Party:</span>
                   <span className="font-semibold text-[#181c32]">
-                    {parties.find((p) => p.id === selectedPartyId)?.name || 'Counter Sales'}
+                    {invoicePartyName}
                   </span>
                 </div>
                 <div className="flex justify-between">
@@ -5823,7 +5850,7 @@ export default function CreateSalePage() {
 
             <a
               href={`/api/sales/pdf?invoice=${invoiceNumber}&size=${printPaperSize}&bank=${includeBankDetails}`}
-              download={`${invoiceNumber}-${(parties.find((p) => p.id === selectedPartyId)?.name || 'Counter Sales').replace(/[/\\:*?"<>|]/g, '').replace(/\s+/g, ' ').trim()}-${invoiceDate.replace(/[/\\:*?"<>|]/g, '-').trim()}.pdf`}
+              download={`${invoiceNumber}-${(invoicePartyName).replace(/[/\\:*?"<>|]/g, '').replace(/\s+/g, ' ').trim()}-${invoiceDate.replace(/[/\\:*?"<>|]/g, '-').trim()}.pdf`}
               target="_blank"
               rel="noopener noreferrer"
               className="px-3.5 py-1 bg-rose-600 hover:bg-rose-700 text-white rounded text-xs font-bold shadow-xs cursor-pointer flex items-center gap-1.5 transition-colors"
@@ -5893,7 +5920,7 @@ export default function CreateSalePage() {
                     </div>
                     <div className="flex justify-between">
                       <span className="font-bold font-sans">Bill Time (IST):</span>
-                      <span>{invoiceTimestamp || getIstTimestamp()}</span>
+                      <span>{invoiceClock(invoiceTimestamp || getIstTimestamp())}</span>
                     </div>
                     {poNumber && (
                       <div className="flex justify-between">
@@ -5910,7 +5937,7 @@ export default function CreateSalePage() {
                     Details of Receiver (Billed To):
                   </span>
                   <p className="font-bold text-[12px] uppercase">
-                    {parties.find((p) => p.id === selectedPartyId)?.name || 'Counter Sales'}
+                    {invoicePartyName}
                   </p>
                   <p className="text-[10px] whitespace-pre-line text-zinc-800">
                     {billingAddress || 'Local Counter Delivery / Nandurbar, Maharashtra'}
@@ -6025,16 +6052,16 @@ export default function CreateSalePage() {
                       </tr>
 
                       {/* Additional Charges if present */}
-                      {additionalChargesTotal > 0 && (
-                        <tr className="border-t border-black">
+                      {printableCharges.map(({ name, amount }, index) => (
+                        <tr key={index} className="border-t border-black">
                           <td colSpan={6} className="py-1 px-2 text-right border-r border-black">
-                            Additional Charges:
+                            {name}
                           </td>
                           <td className="py-1 px-2 text-right font-mono font-semibold">
-                            ₹{additionalChargesTotal.toFixed(2)}
+                            ₹{amount.toFixed(2)}
                           </td>
                         </tr>
-                      )}
+                      ))}
 
                       {/* GST breakdown */}
                       <tr className="border-t border-black">
@@ -6190,7 +6217,7 @@ export default function CreateSalePage() {
             challanNumber: invoiceNumber,
             challanDate: invoiceDate,
             timestamp: invoiceTimestamp || getIstTimestamp(),
-            partyName: parties.find((party) => party.id === selectedPartyId)?.name || 'Counter Sales',
+            partyName: invoicePartyName,
             billingAddress,
             shippingAddress,
             invoiceReference: invoiceNumber,
@@ -6289,7 +6316,7 @@ export default function CreateSalePage() {
                                 <button
                                   type="button"
                                   onClick={() => {
-                                    importChallanIntoInvoice(c, items, parties);
+                                    router.push(`/company/sales/create?fromChallan=${encodeURIComponent(c.challanNumber)}`);
                                     setShowChallanImportModal(false);
                                   }}
                                   className="px-3 py-1 bg-[#420f48] hover:bg-[#5b1563] text-white rounded text-xs font-semibold cursor-pointer transition-colors shadow-xs"
@@ -6506,7 +6533,7 @@ export default function CreateSalePage() {
                 <div>
                   <h3 className="text-sm font-bold tracking-wide">Send Invoice on WhatsApp</h3>
                   <p className="text-[11px] text-emerald-100">
-                    Tax Invoice #{invoiceNumber} • {parties.find((p) => p.id === selectedPartyId)?.name || 'Counter Sales'}
+                    Tax Invoice #{invoiceNumber} • {invoicePartyName}
                   </p>
                 </div>
               </div>
@@ -6553,7 +6580,7 @@ export default function CreateSalePage() {
               <div className="bg-zinc-50 border border-zinc-200 rounded-lg p-3 text-xs space-y-1.5">
                 <div className="flex justify-between font-bold text-zinc-800">
                   <span>Customer:</span>
-                  <span>{parties.find((p) => p.id === selectedPartyId)?.name || 'Counter Sales'}</span>
+                  <span>{invoicePartyName}</span>
                 </div>
                 <div className="flex justify-between text-zinc-600">
                   <span>Total Amount:</span>
@@ -6596,7 +6623,7 @@ export default function CreateSalePage() {
             <div className="bg-zinc-50 px-5 py-3 border-t border-zinc-200 flex items-center justify-between gap-2">
               <a
                 href={`/api/sales/pdf?invoice=${invoiceNumber}&size=${printPaperSize}&bank=${includeBankDetails}`}
-                download={`${invoiceNumber}-${(parties.find((p) => p.id === selectedPartyId)?.name || 'Counter Sales').replace(/[/\\:*?"<>|]/g, '').replace(/\s+/g, ' ').trim()}-${invoiceDate.replace(/[/\\:*?"<>|]/g, '-').trim()}.pdf`}
+                download={`${invoiceNumber}-${(invoicePartyName).replace(/[/\\:*?"<>|]/g, '').replace(/\s+/g, ' ').trim()}-${invoiceDate.replace(/[/\\:*?"<>|]/g, '-').trim()}.pdf`}
                 target="_blank"
                 rel="noopener noreferrer"
                 className="px-4 py-2 text-xs font-bold text-rose-700 hover:bg-rose-50 border border-rose-300 rounded-lg transition-colors flex items-center gap-1.5"

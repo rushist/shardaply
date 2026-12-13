@@ -2,7 +2,8 @@ import type { SaleInvoice } from '../../generated/prisma/client';
 import { normalizeCatalogItemName } from '../catalogItem';
 import { getInvoicePaperSize } from '../invoicePaper';
 import { generateLedgerStatementPdf, generateSaleInvoicePdf } from '../pdfGenerator';
-import { getSalePayments, parseSalePayment, paymentModes, paymentTotals, toPaise, type SalePayment } from '../salePayments';
+import { dateInputValue, getSalePayments, parseSalePayment, paymentModes, paymentTotals, toPaise, type SalePayment } from '../salePayments';
+import { partyNameKey } from '../partyName';
 import { normalizeRecordData } from '../sync/records';
 import { syncRecordFields } from '../sync/recordFields';
 import type { DeviceRole, JsonObject, SyncTable } from '../sync/protocol';
@@ -26,7 +27,10 @@ const contains = (row: JsonObject, search: string, fields: string[]) => !search 
 const stringJson = (value: unknown) => value == null ? null : typeof value === 'string' ? value : JSON.stringify(value);
 
 function find(state: OfflineTransaction, table: SyncTable, id: unknown, alternate?: string) {
-  return state.rows(table).find(row => row.id === id || (alternate && row[alternate] === id));
+  const rows = state.rows(table);
+  return rows.find(row => row.id === id) ?? (alternate ? rows.find(row => table === 'Ledger' && alternate === 'name'
+    ? partyNameKey(row.name) === partyNameKey(id)
+    : row[alternate] === id) : undefined);
 }
 function requireRecord(state: OfflineTransaction, table: SyncTable, id: unknown, alternate?: string) {
   const row = find(state, table, id, alternate);
@@ -47,7 +51,9 @@ function save(state: OfflineTransaction, table: SyncTable, data: JsonObject, exi
   const unique = table === 'Item' || table === 'ItemConfiguration' ? null : table === 'Company' ? null : ['Ledger', 'ItemGroup', 'AccountGroup', 'UnitOfMeasurement'].includes(table) ? 'name' :
     table === 'DeliveryChallan' ? 'challanNumber' : table === 'EstimateQuote' ? 'documentNumber' : table === 'DebitNote' ? 'debitNoteNumber' : table === 'CreditNote' ? 'creditNoteNumber' :
       table === 'PurchaseReturn' ? 'returnNumber' : ['SalesOrder', 'PurchaseOrder'].includes(table) ? 'orderNumber' : 'invoiceNumber';
-  if (unique && state.rows(table).some(row => row.id !== record.id && row[unique] === record[unique])) throw new OfflineApiError(`A record with this ${unique} already exists.`, 409);
+  if (unique && state.rows(table).some(row => row.id !== record.id && (table === 'Ledger'
+    ? existing?.name !== record.name && partyNameKey(row.name) === partyNameKey(record.name)
+    : row[unique] === record[unique]))) throw new OfflineApiError(`A record with this ${unique} already exists.`, 409);
   if (table === 'Ledger' && !find(state, 'AccountGroup', record.groupId)) throw new OfflineApiError('Select an existing account group.');
   if (table === 'Item' && (!find(state, 'ItemGroup', record.groupId) || !find(state, 'UnitOfMeasurement', record.primaryUomId))) throw new OfflineApiError('Select an existing item group and primary unit.');
   if (['ItemGroup', 'AccountGroup'].includes(table) && record.parentGroupId && !find(state, table, record.parentGroupId)) throw new OfflineApiError('Select an existing parent group.');
@@ -61,12 +67,13 @@ function salePayments(sale: JsonObject): SalePayment[] {
 
 function saveSale(state: OfflineTransaction, body: JsonObject) {
   const requestId = saleRequestId(body);
-  if (requestId) {
-    const recovered = find(state, 'SaleInvoice', requestId);
-    if (recovered) { assertSaleReplay(recovered, body); return json({ ...recovered, nextNumber: state.nextNumber() }); }
-  }
   const sourceNumber = text(body.fromChallanNumber);
   const source = sourceNumber ? requireRecord(state, 'DeliveryChallan', sourceNumber, 'challanNumber') : null;
+  const invoiceDate = text(source?.challanDate) || text(body.invoiceDate);
+  if (requestId) {
+    const recovered = find(state, 'SaleInvoice', requestId);
+    if (recovered) { assertSaleReplay(recovered, { ...body, invoiceDate: invoiceDate || today() }); return json({ ...recovered, nextNumber: state.nextNumber() }); }
+  }
   if (source?.billingStatus === 'Billed') throw new OfflineApiError(`This challan is already billed as invoice #${source.invoiceNumber}. Open that invoice to edit it.`, 409);
   const requested = sourceNumber || text(body.invoiceNumber);
   const existing = !source && body.createOnly !== true ? find(state, 'SaleInvoice', requested, 'invoiceNumber') : undefined;
@@ -80,7 +87,7 @@ function saveSale(state: OfflineTransaction, body: JsonObject) {
   if (invoiceAmount < 0) throw new OfflineApiError('Invoice amount cannot be negative.');
   const payments = existing ? salePayments(existing) : [];
   if (!payments.length && Number(body.paidAmount || (body.paymentStatus === 'Paid' ? invoiceAmount : 0)) > 0) {
-    const payment = parseSalePayment({ date: body.paymentDate || String(body.invoiceDate || today()).split('-').reverse().join('-'),
+    const payment = parseSalePayment({ date: body.paymentDate || dateInputValue(invoiceDate || today()),
       amount: Number(body.paidAmount) || invoiceAmount, mode: body.paymentMode || 'Cash', reference: body.transactionId, upiId: body.upiId });
     if (!payment || !paymentModes.includes(payment.mode)) throw new OfflineApiError('Enter a valid payment date, amount, and mode.');
     payments.push({ ...payment, id: newOfflineId() });
@@ -98,7 +105,7 @@ function saveSale(state: OfflineTransaction, body: JsonObject) {
   const totals = paymentTotals(invoiceAmount, payments);
   if (toPaise(totals.paidAmount) > toPaise(invoiceAmount)) throw new OfflineApiError('Total payments cannot exceed the invoice total.');
   const latest = payments.at(-1);
-  const data: JsonObject = { invoiceNumber, invoiceDate: text(body.invoiceDate, String(existing?.invoiceDate || today())),
+  const data: JsonObject = { invoiceNumber, invoiceDate: invoiceDate || text(existing?.invoiceDate) || today(),
     partyName: text(body.partyName, String(existing?.partyName || 'Counter Sales')), ...numericFields(body, [...taxFields, 'roundOff']), invoiceAmount,
     ...totals, paymentsJson: JSON.stringify(payments), paymentMode: latest?.mode || null, upiId: latest?.upiId || null, transactionId: latest?.reference || null,
     invoiceTime: text(body.invoiceTime, String(existing?.invoiceTime || nowTime())), itemsJson: stringJson(body.itemsJson ?? existing?.itemsJson) };
@@ -173,7 +180,7 @@ const documents: Record<string, { table: SyncTable; number: string; date: string
 function payment(state: OfflineTransaction, ledgerId: string, body: JsonObject) {
   const ledger = requireRecord(state, 'Ledger', ledgerId, 'name');
   const sale = requireRecord(state, 'SaleInvoice', body.invoiceId);
-  if (sale.partyName !== ledger.name) throw new OfflineApiError('This invoice does not belong to the selected ledger.');
+  if (partyNameKey(sale.partyName) !== partyNameKey(ledger.name)) throw new OfflineApiError('This invoice does not belong to the selected ledger.');
   const parsed = parseSalePayment(body);
   if (!parsed || !paymentModes.includes(parsed.mode) || !text(body.paymentId) || String(body.paymentId).length > 100) throw new OfflineApiError('Enter a valid date, amount, and mode for this payment.');
   const payments = salePayments(sale);
@@ -224,12 +231,12 @@ function catalogApi(state: OfflineTransaction, resource: string, id: string | un
   if (table === 'Ledger' && !existing) { data.closingBalance = Number(body.openingBalance) || 0; data.closingBalanceType = body.openingBalanceType || 'Dr'; }
   if (table === 'UnitOfMeasurement') { data.uqc = text(body.uqc, String(existing?.uqc || '')).toUpperCase(); data.forGst = text(body.forGst, String(existing?.forGst || '')).toUpperCase(); }
   if (table === 'ItemConfiguration') data.id = 'default-config';
-  if (table === 'Ledger' && existing && body.name && body.name !== existing.name) {
+  if (table === 'Ledger' && existing && data.name && data.name !== existing.name) {
     const salesTables: SyncTable[] = ['SaleInvoice', 'SaleReturn', 'EstimateQuote', 'DebitNote', 'SalesOrder', 'DeliveryChallan', 'CreditNote'];
     const purchaseTables: SyncTable[] = ['PurchaseInvoice', 'PurchaseOrder', 'PurchaseReturn'];
     for (const target of [...salesTables, ...purchaseTables]) {
       const field = salesTables.includes(target) ? 'partyName' : 'supplierName';
-      for (const row of state.rows(target)) if (row[field] === existing.name) save(state, target, { [field]: text(body.name) }, row);
+      for (const row of state.rows(target)) if (row[field] === existing.name) save(state, target, { [field]: data.name }, row);
     }
   }
   return json(enrich(save(state, table, data, existing)), existing ? 200 : 201);
@@ -290,7 +297,7 @@ function businessApi(state: OfflineTransaction, request: Request, body: JsonObje
   }
   if (resource === 'sales') {
     if (method === 'GET') return json(recent(state.rows('SaleInvoice').filter(row => contains(row, query.get('search') || '', ['invoiceNumber', 'partyName']) &&
-      (!query.get('partyName') || query.get('partyName') === 'All' || row.partyName === query.get('partyName')) &&
+      (!query.get('partyName') || query.get('partyName') === 'All' || partyNameKey(row.partyName) === partyNameKey(query.get('partyName'))) &&
       (!query.get('paymentStatus') || query.get('paymentStatus') === 'All' || row.paymentStatus === query.get('paymentStatus')))));
     if (method === 'POST') return saveSale(state, body);
     if (method === 'DELETE') {

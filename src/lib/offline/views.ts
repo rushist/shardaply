@@ -1,6 +1,7 @@
 import { financialSummary } from '../businessMetrics';
 import type { Ledger, SaleInvoice, SaleReturn } from '../../generated/prisma/client';
 import { dateInputValue, getSalePayments, paymentTotals, toPaise } from '../salePayments';
+import { partyNameKey } from '../partyName';
 import type { JsonObject } from '../sync/protocol';
 import type { OfflineTables } from './database';
 
@@ -14,7 +15,7 @@ export function withRelations(table: 'Item' | 'Ledger' | 'AccountGroup' | 'ItemG
 
 export function ledgerBalances(tables: OfflineTables) {
   return tables.Ledger.map(ledger => {
-    const sales = tables.SaleInvoice.filter(sale => String(sale.partyName).toLowerCase() === String(ledger.name).toLowerCase());
+    const sales = tables.SaleInvoice.filter(sale => partyNameKey(sale.partyName) === partyNameKey(ledger.name));
     const totalBilled = sales.reduce((sum, sale) => sum + toPaise(Number(sale.invoiceAmount)), 0);
     const totals = sales.map(sale => paymentTotals(Number(sale.invoiceAmount), getSalePayments(sale as unknown as SaleInvoice)));
     const totalPaid = totals.reduce((sum, total) => sum + toPaise(total.paidAmount), 0);
@@ -35,8 +36,9 @@ export function ledgerStatement(id: string, tables: OfflineTables) {
   const ledger = tables.Ledger.find(row => row.id === id || row.name === id) as unknown as Ledger | undefined;
   if (!ledger) return null;
   const group = tables.AccountGroup.find(row => row.id === ledger.groupId);
-  const sales = tables.SaleInvoice.filter(row => row.partyName === ledger.name) as unknown as SaleInvoice[];
-  const returns = tables.SaleReturn.filter(row => row.partyName === ledger.name) as unknown as SaleReturn[];
+  const key = partyNameKey(ledger.name);
+  const sales = tables.SaleInvoice.filter(row => partyNameKey(row.partyName) === key) as unknown as SaleInvoice[];
+  const returns = tables.SaleReturn.filter(row => partyNameKey(row.partyName) === key) as unknown as SaleReturn[];
   const entries: StatementEntry[] = [];
   let totalBilled = 0, totalPaid = 0, totalDue = 0, paidInvoicesCount = 0, unpaidInvoicesCount = 0, partialInvoicesCount = 0;
   for (const sale of sales) {

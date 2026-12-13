@@ -1,5 +1,7 @@
 'use client';
 
+import { formatPartyName, partyNameKey } from '@/lib/partyName';
+
 import { useEffect, useRef, useState, type FormEvent, type KeyboardEvent } from 'react';
 import Link from 'next/link';
 import { ArrowLeft, Plus, Trash2, Truck } from 'lucide-react';
@@ -224,9 +226,9 @@ export default function DeliveryChallanEditor({ challanId }: { challanId?: strin
       setChallanNumber(record.challanNumber);
       setChallanDate(record.challanDate);
       setPartyName(record.partyName);
-      setSelectedPartyId(record.partyName === 'Counter Sales'
+      setSelectedPartyId(partyNameKey(record.partyName) === partyNameKey('Counter Sales')
         ? 'counter'
-        : partyList.find((party) => party.name === record.partyName)?.id ?? '');
+        : partyList.find((party) => partyNameKey(party.name) === partyNameKey(record.partyName))?.id ?? '');
       setBillingAddress(details.billingAddress ?? '');
       setShippingAddress(details.shippingAddress ?? '');
       setStatus(record.status || 'Dispatched');
@@ -661,7 +663,12 @@ export default function DeliveryChallanEditor({ challanId }: { challanId?: strin
                     required
                     placeholder="Or enter a party name"
                     value={partyName}
-                    onChange={(e) => setPartyName(e.target.value)}
+                    onChange={(e) => {
+                      const name = formatPartyName(e.target.value);
+                      const matchingParty = parties.find((party) => partyNameKey(party.name) === partyNameKey(name));
+                      setPartyName(name);
+                      setSelectedPartyId(matchingParty?.id || (partyNameKey(name) === partyNameKey('Counter Sales') ? 'counter' : ''));
+                    }}
                     className="w-full border border-zinc-300 rounded px-3 py-1.5 focus:outline-none focus:border-[#420f48]"
                   />
                 </div>
@@ -893,7 +900,7 @@ export default function DeliveryChallanEditor({ challanId }: { challanId?: strin
                               inputMode="decimal"
                               id={`challan-quantity-${item.id}`}
                               aria-label={`Quantity on line ${idx + 1}`}
-                              value={item.quantity ?? ''}
+                              value={item.quantity === 0 ? '' : item.quantity ?? ''}
                               onFocus={(event) => event.currentTarget.select()}
                               onMouseDown={(event) => {
                                 if (event.button === 0 && document.activeElement !== event.currentTarget) {

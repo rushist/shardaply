@@ -26,7 +26,9 @@ import {
 import * as XLSX from 'xlsx';
 import { getPrintedItemName } from '@/lib/hsn';
 import { InvoicePaper, InvoicePaperSelector } from '@/components/InvoicePaper';
-import type { InvoicePaperSize } from '@/lib/invoicePaper';
+import { invoiceClock, type InvoicePaperSize } from '@/lib/invoicePaper';
+import { getInvoiceCharges } from '@/lib/invoiceCharges';
+import { partyNameKey } from '@/lib/partyName';
 import { useSyncRefresh } from '@/lib/useSyncRefresh';
 import { getSalesPriceUnitSuffix, getSalesQuantityDisplay, getSalesQuantityOptions, getSalesUnitPriceDisplay } from '@/lib/salesQuantity';
 
@@ -555,7 +557,7 @@ export default function SalesPage() {
     const matchStatus =
       paymentStatusFilter === 'All' ? true : s.paymentStatus === paymentStatusFilter;
     const matchParty =
-      partyNameFilter === 'All' ? true : s.partyName === partyNameFilter;
+      partyNameFilter === 'All' || partyNameKey(s.partyName) === partyNameKey(partyNameFilter);
     const matchColParty =
       !colPartyFilter || s.partyName.toLowerCase().includes(colPartyFilter.toLowerCase());
     const matchColInvoice =
@@ -1595,6 +1597,7 @@ export default function SalesPage() {
             <InvoicePaper size={printPaperSize}>
               {(() => {
                 let parsedItems: any[] = [];
+                let charges: ReturnType<typeof getInvoiceCharges> = [];
                 let parsedBilling = '';
                 let parsedShipping = '';
                 let parsedUpiId = billPreviewSale.upiId || '';
@@ -1606,6 +1609,7 @@ export default function SalesPage() {
                     const parsed = JSON.parse(billPreviewSale.itemsJson);
                     if (parsed) {
                       if (Array.isArray(parsed.items)) parsedItems = parsed.items;
+                      charges = getInvoiceCharges(parsed.additionalCharges);
                       if (parsed.billingAddress) parsedBilling = parsed.billingAddress;
                       if (parsed.shippingAddress) parsedShipping = parsed.shippingAddress;
                       if (parsed.upiId) parsedUpiId = parsed.upiId;
@@ -1675,7 +1679,7 @@ export default function SalesPage() {
                         </div>
                         <div className="flex justify-between">
                           <span className="font-bold font-sans">Bill Time (IST):</span>
-                          <span>{billPreviewSale.invoiceTime || getIstTimestamp()}</span>
+                          <span>{invoiceClock(billPreviewSale.invoiceTime || getIstTimestamp())}</span>
                         </div>
                       </div>
                     </div>
@@ -1782,6 +1786,12 @@ export default function SalesPage() {
 
                         {/* Table Totals Footers */}
                         <tfoot>
+                          {charges.map(({ name, amount }, index) => (
+                            <tr key={index} className="border-t border-black">
+                              <td colSpan={4} className="py-1 px-3 text-right border-r border-black">{name}</td>
+                              <td colSpan={2} className="py-1 px-3 text-right font-mono">₹{amount.toFixed(2)}</td>
+                            </tr>
+                          ))}
                           <tr className="bg-zinc-50 border-t border-black font-bold">
                             <td colSpan={4} className="py-1.5 px-3 text-right border-r border-black">
                               Taxable Value / Subtotal:

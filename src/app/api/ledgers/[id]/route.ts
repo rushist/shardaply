@@ -1,6 +1,8 @@
 import { requireApiAccess } from '@/lib/apiAuth';
 import { NextRequest, NextResponse } from 'next/server';
 import prisma from '@/lib/prisma';
+import { partyNameKey } from '@/lib/partyName';
+import { assertUniqueLedgerName, DuplicateLedgerNameError } from '@/lib/ledgerName';
 
 export async function PATCH(req: NextRequest, { params }: { params: Promise<{ id: string }> }) {
   const access = await requireApiAccess(req);
@@ -16,17 +18,19 @@ export async function PATCH(req: NextRequest, { params }: { params: Promise<{ id
     // Find ledger by id or by name
     let existing = await prisma.ledger.findUnique({ where: { id } });
     if (!existing) {
-      existing = await prisma.ledger.findFirst({
-        where: { name: decodeURIComponent(id) },
-      });
+      const nameKey = partyNameKey(decodeURIComponent(id));
+      const ledgers = await prisma.ledger.findMany({ orderBy: { name: 'asc' } });
+      existing = ledgers.find((ledger) => ledger.name === id) ?? ledgers.find((ledger) => partyNameKey(ledger.name) === nameKey) ?? null;
     }
 
     if (!existing) {
       return NextResponse.json({ error: 'Ledger not found' }, { status: 404 });
     }
 
-    const updateLedger = prisma.ledger.update({
-      where: { id: existing.id, ...(name && { name: existing.name }) },
+    const ledgerId = existing.id;
+    const oldName = existing.name;
+    const updateLedger = (db: Pick<typeof prisma, 'ledger'>) => db.ledger.update({
+      where: { id: ledgerId, ...(name && { name: oldName }) },
       data: {
         ...(name !== undefined && { name }),
         ...(body.groupId !== undefined && { groupId: body.groupId }),
@@ -46,28 +50,30 @@ export async function PATCH(req: NextRequest, { params }: { params: Promise<{ id
 
     let updated;
     if (name && name !== existing.name) {
-      const party = { where: { partyName: existing.name }, data: { partyName: name } };
-      const supplier = { where: { supplierName: existing.name }, data: { supplierName: name } };
-      [updated] = await prisma.$transaction([
-        updateLedger,
-        prisma.saleInvoice.updateMany(party),
-        prisma.saleReturn.updateMany(party),
-        prisma.estimateQuote.updateMany(party),
-        prisma.debitNote.updateMany(party),
-        prisma.salesOrder.updateMany(party),
-        prisma.deliveryChallan.updateMany(party),
-        prisma.creditNote.updateMany(party),
-        prisma.purchaseInvoice.updateMany(supplier),
-        prisma.purchaseOrder.updateMany(supplier),
-        prisma.purchaseReturn.updateMany(supplier),
-      ]);
+      const party = { where: { partyName: oldName }, data: { partyName: name } };
+      const supplier = { where: { supplierName: oldName }, data: { supplierName: name } };
+      updated = await prisma.$transaction(async (db) => {
+        const ledger = await updateLedger(db);
+        await assertUniqueLedgerName(db, ledger);
+        await db.saleInvoice.updateMany(party);
+        await db.saleReturn.updateMany(party);
+        await db.estimateQuote.updateMany(party);
+        await db.debitNote.updateMany(party);
+        await db.salesOrder.updateMany(party);
+        await db.deliveryChallan.updateMany(party);
+        await db.creditNote.updateMany(party);
+        await db.purchaseInvoice.updateMany(supplier);
+        await db.purchaseOrder.updateMany(supplier);
+        await db.purchaseReturn.updateMany(supplier);
+        return ledger;
+      });
     } else {
-      updated = await updateLedger;
+      updated = await updateLedger(prisma);
     }
 
     return NextResponse.json(updated);
   } catch (error: any) {
-    if (error.code === 'P2002') {
+    if (error instanceof DuplicateLedgerNameError || error.code === 'P2002') {
       return NextResponse.json({ error: 'A ledger with this name already exists' }, { status: 409 });
     }
     if (error.code === 'P2025') {

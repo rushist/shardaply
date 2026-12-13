@@ -1,5 +1,7 @@
 'use client';
 
+import { formatPartyName, partyNameKey } from '@/lib/partyName';
+
 import React, { useState, useEffect } from 'react';
 import {
   Search,
@@ -93,6 +95,10 @@ export default function LedgersPage() {
   const [editPhone, setEditPhone] = useState('');
   const [editAddress, setEditAddress] = useState('');
   const [editGroupId, setEditGroupId] = useState('');
+  const formatLedgerName = (name: string, groupId: string) => {
+    const groupName = partyNameKey(groups.find((group) => group.id === groupId)?.name);
+    return ['customers', 'suppliers', 'sundry debtors', 'sundry creditors'].includes(groupName) ? formatPartyName(name) : name;
+  };
   const [editGstin, setEditGstin] = useState('');
   const [editPan, setEditPan] = useState('');
   const [editOpeningBal, setEditOpeningBal] = useState('0.00');
@@ -419,7 +425,7 @@ export default function LedgersPage() {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
-          name: ledgerName.trim(),
+          name: formatLedgerName(ledgerName.trim(), selectedGroupId),
           phone: ledgerPhone.trim() || null,
           address: ledgerAddress.trim() || null,
           groupId: selectedGroupId,
@@ -485,7 +491,7 @@ export default function LedgersPage() {
         method: 'PATCH',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
-          name: editName.trim(),
+          name: formatLedgerName(editName.trim(), editGroupId),
           phone: editPhone.trim() || null,
           address: editAddress.trim() || null,
           groupId: editGroupId,
@@ -982,7 +988,7 @@ export default function LedgersPage() {
                       type="text"
                       maxLength={100}
                       value={ledgerName}
-                      onChange={(e) => setLedgerName(e.target.value)}
+                      onChange={(e) => setLedgerName(formatLedgerName(e.target.value, selectedGroupId))}
                       placeholder="e.g. Century Ply Supplier"
                       className="w-full px-3 py-2 text-xs border border-purple-300 rounded focus:outline-none focus:border-[#420f48] focus:ring-1 focus:ring-[#420f48]"
                       autoFocus
@@ -1188,7 +1194,7 @@ export default function LedgersPage() {
                     required
                     maxLength={100}
                     value={editName}
-                    onChange={(e) => setEditName(e.target.value)}
+                    onChange={(e) => setEditName(formatLedgerName(e.target.value, editGroupId))}
                     placeholder="Ledger Name"
                     className="w-full px-3 py-2 text-xs border border-purple-300 rounded focus:outline-none focus:border-[#420f48] focus:ring-1 focus:ring-[#420f48]"
                     autoFocus

@@ -17,6 +17,10 @@ import { GET as readReport } from '../app/api/reports/route';
 import { loadReportTables } from './reportTables';
 import { dashboard } from './offline/views';
 import { offlineFetch, configureOfflineDevice, seedOfflineDatabase, resetOfflineDatabase } from './offline';
+import { POST as createLedger } from '../app/api/ledgers/route';
+import { getLedgerStatement } from './ledgerStatement';
+import { legacySalesDraftKey, readSalesDraft, removeSalesDraft, salesDraftKey } from './salesDraft';
+import { formatPartyName } from './partyName';
 
 const draft = () => ({ requestId: newSaleRequestId(), createOnly: true, autoGenerateChallan: false, invoiceDate: '08-12-2026', partyName: 'Fixture customer', taxableValue: 1000, invoiceAmount: 1000, paymentStatus: 'Unpaid', itemsJson: '{"items":[]}' });
 
@@ -51,7 +55,12 @@ test('laptop sales retries retain their ID and number, and stale or unversioned 
 
     const request = (url: string, body: unknown) => new NextRequest(`http://localhost/api/${url}`, { method: 'POST', headers: { cookie: `erp_session=${token}`, 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
     const group = await prisma.accountGroup.create({ data: { name: 'Customers' } });
-    const ledger = await prisma.ledger.create({ data: { name: body.partyName, groupId: group.id } });
+    const createdLedger = await createLedger(request('ledgers', { name: formatPartyName('fixture customer'), groupId: group.id }));
+    assert.equal(createdLedger.status, 201);
+    const ledger = await createdLedger.json();
+    assert.equal(ledger.name, 'FIXTURE CUSTOMER');
+    assert.equal((await createLedger(request('ledgers', { name: 'Fixture Customer', groupId: group.id }))).status, 409);
+    assert.equal((await getLedgerStatement(ledger.id))?.summary.totalBilled, 1500);
     const paid = await recordPayment(request('ledgers/payments', { invoiceId: first.id, paymentId: 'ledger-payment', date: '2026-12-08', amount: 25, mode: 'Cash' }), { params: Promise.resolve({ id: ledger.id }) });
     assert.equal(paid.status, 201);
     assert.equal((await post({ ...edit, updatedAt: latest.updatedAt })).status, 409, 'a ledger receipt invalidates an open sales form');
@@ -92,6 +101,33 @@ test('laptop sales retries retain their ID and number, and stale or unversioned 
     assert.equal(reportResponse.status, 200);
     assert.equal((await reportResponse.json()).trading.purchases, 1200);
   } finally { await prisma.$disconnect(); process.chdir(workspace); }
+});
+
+test('a draft for bill 29 can only reopen bill 29 and stops restoring once the bill is saved', () => {
+  const entries = new Map<string, string>();
+  const storage = { getItem: (key: string) => entries.get(key) ?? null, removeItem: (key: string) => { entries.delete(key); } };
+  const edit = { editingInvoiceId: 'bill-29', editingInvoiceVersion: '2026-12-08T09:00:00.000Z' };
+  const sales = [{ id: 'bill-29', updatedAt: edit.editingInvoiceVersion }, { id: 'bill-31', updatedAt: edit.editingInvoiceVersion }];
+  const snapshot = JSON.stringify(edit);
+  entries.set(legacySalesDraftKey, snapshot);
+  const key = salesDraftKey(edit);
+  entries.set(key, snapshot);
+  assert.equal(readSalesDraft(storage, edit, sales)?.key, key);
+  assert.equal(readSalesDraft(storage, {}, sales), null);
+  assert.equal(readSalesDraft(storage, { editingInvoiceId: 'bill-31' }, sales), null);
+  const refreshedSales = [{ id: 'bill-29', updatedAt: '2026-12-08T10:00:00.000Z' }, sales[1]];
+  assert.equal(readSalesDraft(storage, edit, refreshedSales), null);
+  removeSalesDraft(storage, key, 'older snapshot');
+  assert.equal(entries.get(key), snapshot);
+  removeSalesDraft(storage, key, snapshot);
+  assert.equal(entries.has(key), false);
+
+  const newKey = salesDraftKey({});
+  entries.set(newKey, JSON.stringify({ saleRequestId: 'bill-29' }));
+  assert.equal(readSalesDraft(storage, {}, refreshedSales), null);
+  entries.set(newKey, JSON.stringify({ saleRequestId: 'unsaved-bill' }));
+  assert.equal(readSalesDraft(storage, {}, refreshedSales)?.key, newKey);
+  assert.equal(readSalesDraft(storage, { fromChallanNumber: '31' }, refreshedSales), null);
 });
 
 test('offline phone sales use the same retry and stale-edit protections', async () => {

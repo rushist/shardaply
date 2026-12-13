@@ -1,5 +1,7 @@
 'use client';
 
+import { formatPartyName } from '@/lib/partyName';
+
 import React, { useState, useEffect, useRef } from 'react';
 import Link from 'next/link';
 import { useRouter, useSearchParams } from 'next/navigation';
@@ -629,6 +631,7 @@ export default function CreateEstimateQuotePage() {
     // Encode items into sessionStorage and redirect to /company/sales/create
     const quoteData = {
       partyName,
+      documentDate,
       billingAddress,
       shippingAddress,
       partyGstin,
@@ -636,7 +639,7 @@ export default function CreateEstimateQuotePage() {
       estimateNumber: documentNumber,
     };
     sessionStorage.setItem('convert_estimate_to_sale', JSON.stringify(quoteData));
-    router.push('/company/sales/create?fromEstimate=true');
+    router.push(`/company/sales/create?fromEstimate=${encodeURIComponent(documentNumber)}`);
   };
 
   return (
@@ -793,7 +796,7 @@ export default function CreateEstimateQuotePage() {
               <input
                 type="text"
                 value={partyName}
-                onChange={(e) => setPartyName(e.target.value)}
+                onChange={(e) => setPartyName(formatPartyName(e.target.value))}
                 placeholder="Or enter custom party name..."
                 className="w-full border border-zinc-300 rounded px-3 py-1.5 focus:outline-none focus:border-[#420f48] text-xs font-bold"
               />
@@ -994,11 +997,12 @@ export default function CreateEstimateQuotePage() {
                       type="number"
                       step="any"
                       min="1"
+                      inputMode="decimal"
                       required
                       value={line.quantity || ''}
                       id={`quote-quantity-${line.id}`}
                       aria-label={`Quantity on line ${idx + 1}`}
-                      onChange={(e) => updateLineItem(line.id, { quantity: parseFloat(e.target.value) || 1 })}
+                      onChange={(e) => updateLineItem(line.id, { quantity: parseFloat(e.target.value) || 0 })}
                       className="w-full border border-zinc-300 rounded px-1.5 py-1 text-center font-mono font-bold focus:outline-none focus:border-[#420f48]"
                     />
                   </td>
@@ -1018,9 +1022,9 @@ export default function CreateEstimateQuotePage() {
                       <input
                         type="number"
                         step="any"
+                        inputMode="decimal"
                         value={line.rate || ''}
                         onChange={(e) => updateLineItem(line.id, { rate: parseFloat(e.target.value) || 0 })}
-                        placeholder="0.00"
                         className="w-20 border border-zinc-300 rounded px-1.5 py-1 text-right font-mono font-semibold focus:outline-none focus:border-[#420f48]"
                       />
                       {line.hasDimensions && line.width > 0 && (

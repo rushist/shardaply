@@ -5,6 +5,7 @@ import { randomUUID } from 'node:crypto';
 import { allocateDocumentNumber, DocumentNumberError, nextDocumentNumber, withDocumentTransaction } from '@/lib/documentNumber';
 import { dateInputValue, getSalePayments, parseSalePayment, paymentModes, paymentTotals, toPaise } from '@/lib/salePayments';
 import { assertSaleReplay, assertSaleVersion, nextRecordTime, saleRequestId, SaleSaveError } from '@/lib/saleSave';
+import { matchingPartyNames } from '@/lib/partyName';
 
 export async function GET(req: NextRequest) {
   const access = await requireApiAccess(req);
@@ -26,7 +27,8 @@ export async function GET(req: NextRequest) {
       where.paymentStatus = paymentStatus;
     }
     if (partyName && partyName !== 'All') {
-      where.partyName = partyName;
+      const names = await prisma.saleInvoice.findMany({ distinct: ['partyName'], select: { partyName: true } });
+      where.partyName = { in: matchingPartyNames(names, partyName) };
     }
 
     const sales = await prisma.saleInvoice.findMany({
@@ -64,7 +66,7 @@ export async function POST(req: NextRequest) {
     const requestId = saleRequestId(body);
     const {
       invoiceNumber,
-      invoiceDate = new Date().toLocaleDateString('en-GB'),
+      invoiceDate: requestedInvoiceDate = new Date().toLocaleDateString('en-GB', { timeZone: 'Asia/Kolkata' }).replaceAll('/', '-'),
       partyName = 'Counter Sales',
       taxableValue = 0,
       cgst = 0,
@@ -83,17 +85,18 @@ export async function POST(req: NextRequest) {
     } = body;
 
     const result = await withDocumentTransaction(async (db) => {
-      if (requestId) {
-        const recovered = await db.saleInvoice.findUnique({ where: { id: requestId } });
-        if (recovered) {
-          assertSaleReplay(recovered, body);
-          return { sale: recovered, existed: true, nextNumber: await nextDocumentNumber(db) };
-        }
-      }
       const sourceNumber = typeof body.fromChallanNumber === 'string' ? body.fromChallanNumber.trim() : '';
       const sourceChallan = sourceNumber
         ? await db.deliveryChallan.findUnique({ where: { challanNumber: sourceNumber } })
         : null;
+      const invoiceDate = sourceChallan?.challanDate || requestedInvoiceDate;
+      if (requestId) {
+        const recovered = await db.saleInvoice.findUnique({ where: { id: requestId } });
+        if (recovered) {
+          assertSaleReplay(recovered, { ...body, invoiceDate });
+          return { sale: recovered, existed: true, nextNumber: await nextDocumentNumber(db) };
+        }
+      }
       if (sourceNumber && !sourceChallan) {
         throw new DocumentNumberError('The source delivery challan could not be found.');
       }

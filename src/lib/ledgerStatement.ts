@@ -1,5 +1,6 @@
 import prisma from '@/lib/prisma';
 import { dateInputValue, getSalePayments, paymentTotals, toPaise } from './salePayments';
+import { matchingPartyNames } from './partyName';
 
 interface StatementEntry {
   id: string;
@@ -21,8 +22,10 @@ export async function getLedgerStatement(id: string) {
   if (!ledger) return null;
 
   const [sales, returns] = await Promise.all([
-    prisma.saleInvoice.findMany({ where: { partyName: ledger.name }, orderBy: { createdAt: 'asc' } }),
-    prisma.saleReturn.findMany({ where: { partyName: ledger.name }, orderBy: { createdAt: 'asc' } }),
+    prisma.saleInvoice.findMany({ distinct: ['partyName'], select: { partyName: true } }).then((names) =>
+      prisma.saleInvoice.findMany({ where: { partyName: { in: matchingPartyNames(names, ledger.name) } }, orderBy: { createdAt: 'asc' } })),
+    prisma.saleReturn.findMany({ distinct: ['partyName'], select: { partyName: true } }).then((names) =>
+      prisma.saleReturn.findMany({ where: { partyName: { in: matchingPartyNames(names, ledger.name) } }, orderBy: { createdAt: 'asc' } })),
   ]);
 
   const entries: StatementEntry[] = [];
